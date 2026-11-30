@@ -189,6 +189,7 @@ static void apply_fix_group(pid_t pid, const struct fix_site *s, int n, const ch
 }
 int main(void) {
   mkdir("/data/lpz", 0777);
+  rename("/data/lpz/boot3.txt", "/data/lpz/boot3_anterior.txt");   /* keep the last launch's log: this one waits for the next */
   g_log = fopen("/data/lpz/boot3.txt", "w"); if (!g_log) return 1;
   setvbuf(g_log, NULL, _IONBF, 0);
   fprintf(g_log, "lpz framegen boot3 %s: esperando o GTA VI abrir\n", LPZ_VERSION);
@@ -205,14 +206,20 @@ int main(void) {
   if (pid <= 0) { fprintf(g_log, "o jogo nao abriu em 10 min\n"); fclose(g_log); notify("LPZ Framegen: timed out"); return 1; }
   fprintf(g_log, "pid=%d achado em %ld ms\n", pid, ms_now() - start);
   int r = 0, tries = 0;
+  int idle = 0;
   for (; tries < 5000; tries++) {                       /* ate ~5 s de tentativas */
+    /* while the game is still being created (eboot not mapped yet) only LOOK at its memory: stopping and resuming a
+     * process that is still loading, 1000 times a second, is the likeliest cause of the console hanging at game launch.
+     * The process is frozen once, when its code is there and the patch can go in. */
+    uint8_t pr[10];
+    if (kernel_proc_copyout(pid, HEAP_IMM, pr, sizeof pr) || (pr[0] == 0 && pr[5] == 0)) { idle++; usleep(1000); continue; }
     int frozen = !kill(pid, SIGSTOP);
     r = try_patch(pid);
     if (frozen) kill(pid, SIGCONT);
     if (r != 0) break;
     usleep(1000);
   }
-  fprintf(g_log, "resultado=%d tentativas=%d\n", r, tries);
+  fprintf(g_log, "resultado=%d tentativas=%d (sem congelar, esperando o eboot: %d)\n", r, tries, idle);
   if (r != 0) { int frozen = !kill(pid, SIGSTOP);         /* correcoes do jogo (do desbloqueador) */
     apply_fix_group(pid, CLOSE_FIX, 1, "close_fix (fechar o jogo)");
     apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");

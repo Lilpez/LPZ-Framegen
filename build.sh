@@ -14,6 +14,7 @@
 #   LPZ_VERSION=...   version string shown in the start-up notification and logs (default: git describe)
 #   EXTRA_CFLAGS=...  extra -D flags for the injector (feature flags for test builds)
 #   WITH_VG=1         also build the "Game vectors" mode (selectable in the menu; Balanced stays the default)
+#   WITH_MGV=1        also build "MihawkGen + Guard (vectors first)" (menu; the blind test then compares it with Balanced)
 #   WITH_CAP=1        also build the "Capture (test)" mode (menu; takes 10 captures by itself)
 #   BOOT3_CFLAGS=...  flags for boot3 (default -DWAIT_FOREVER; empty = as in the v1.1.1 release)
 #   OUT=dir           output folder (default build/)
@@ -52,6 +53,11 @@ fi
 if [ "${WITH_VG:-0}" = 1 ]; then
   ( cd "$ROOT/source/lsfg" && LSFG_VG=1 LSFG_NAME=VGP "$PY" -I -B mklsfg.py )
   EXTRA_CFLAGS="$EXTRA_CFLAGS -DWITH_VG"
+fi
+# optional "MihawkGen + Guard (vectors first)" mode (Balanced with vg_guard_vf): WITH_MGV=1 -> lsfg_pipe_mgv.h, -DWITH_MGV
+if [ "${WITH_MGV:-0}" = 1 ]; then
+  ( cd "$ROOT/source/lsfg" && LSFG_MIHAWK=1 LSFG_GUARD_VF=1 LSFG_NAME=MGV "$PY" -I -B mklsfg.py )
+  EXTRA_CFLAGS="$EXTRA_CFLAGS -DWITH_MGV"
 fi
 # optional "Capture (test)" mode (no frame gen; 10 dumps of colour, raw motion vectors and depth for the PC bench):
 # WITH_CAP=1 -> source/lsfg/lsfg_pipe_lpcap.h, -DWITH_CAP

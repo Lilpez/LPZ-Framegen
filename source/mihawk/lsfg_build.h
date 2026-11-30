@@ -17,6 +17,11 @@ static const struct lp_pipe VGP;
 #else
 static const struct lp_pipe LPCAP;
 #endif
+#ifdef WITH_MGV  /* "MihawkGen + Guard (vectors first)": Balanced with vg_guard_vf */
+#include "../lsfg/lsfg_pipe_mgv.h"
+#else
+static const struct lp_pipe MGV;
+#endif
 #else
 #include "../lsfg/lsfg_pipe_lp50.h"
 #include "../lsfg/lsfg_pipe_lp65.h"
@@ -26,11 +31,16 @@ static const struct lp_pipe LPCAP;
 #include "../lsfg/lsfg_pipe_vg.h"
 #include "../lsfg/lsfg_pipe_lh50.h"
 #include "../lsfg/lsfg_pipe_lg50.h"
+#ifdef WITH_MGV
+#include "../lsfg/lsfg_pipe_mgv.h"
+#else
+static const struct lp_pipe MGV;
+#endif
 #endif
 #include "../lsfg/lsfg_pipe_mg.h"
 /* tipos: 1..3 = performance 50/65/75%, 4 = qualidade 50% */
-static const struct lp_pipe *const LP_PIPES[] = {&LP50, &LP65, &LP75, &LQ50, &LPCAP, &VGP, &LH50, &LG50, &MG};   /* 5 captura, 6 vetores do jogo, 7 hibrido, 8 Lossless + Guard */
-#define LP_NPIPES 9   /* 9 = MihawkGen + Guard */
+static const struct lp_pipe *const LP_PIPES[] = {&LP50, &LP65, &LP75, &LQ50, &LPCAP, &VGP, &LH50, &LG50, &MG, &MGV};   /* 5 captura, 6 vetores do jogo, 7 hibrido, 8 Lossless + Guard */
+#define LP_NPIPES 10  /* 9 = MihawkGen + Guard, 10 = the same with Guard "vectors first" */
 #define LP_NVAR 3
 static const struct lp_pipe *g_lp = &MG;
 

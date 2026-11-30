@@ -39,7 +39,7 @@ def compile_all(out, sets):
     src = os.path.join(out, 'src'); os.makedirs(src, exist_ok=True)
     shutil.copy(os.path.join(VG, 'common.glsl'), src)
     files = {f: os.path.join(VG, f) for f in os.listdir(VG) if f.endswith('.comp')}
-    files.update({f: os.path.join(HERE, f) for f in ('scene.comp', 'score.comp', 'sbs.comp', 'blend.comp')})
+    files.update({f: os.path.join(HERE, f) for f in ('scene.comp', 'score.comp', 'sbs.comp', 'blend.comp', 'up.comp')})
     texts = {f: open(p, encoding='utf-8').read() for f, p in files.items()}
     for s in sets:
         f, rest = s.split(':', 1); old, new = rest.split('=>', 1)
@@ -67,12 +67,16 @@ def scene_params(spec):
     return p
 
 
-def job(spv, out, sp, crop):
+def job(spv, out, sp, crop, cap=None):
     RW, RH = sp['rw'], sp['rh']; EW, EH = RW, RH
     L = []
     for n in ('C0', 'C1', 'C2', 'GEN', 'CX', 'DRAFT', 'GUARD'): L.append('image %s %d %d rgba8' % (n, W4, H4))
     for n in ('H0', 'H1', 'H2'): L.append('image %s %d %d rgba8' % (n, W4, H4))
-    for n in ('MV2', 'MVX'): L.append('image %s %d %d rg32f' % (n, RW, RH))
+    if cap:   # console capture: raw RG16F vectors, R32F depths, colour 1600x900 upscaled to 4K
+        L.append('image MV2 %d %d rg16f %s' % (RW, RH, cap + 'vetores.rgba'))
+        L.append('image MVX %d %d rg32f' % (RW, RH))
+    else:
+        for n in ('MV2', 'MVX'): L.append('image %s %d %d rg32f' % (n, RW, RH))
     for n in ('DP2', 'DP0', 'DPX', 'DPZ'): L.append('image %s %d %d r32f' % (n, RW, RH))
     for n in ('KEY', 'IDXA', 'IDXB'): L.append('buffer %s %d' % (n, EW * EH * 4))
     L.append('buffer EXTB 256')
@@ -84,9 +88,18 @@ def job(spv, out, sp, crop):
         grid = (cd(W4, 8), cd(H4, 8)) if which == 0 else (cd(RW, 8), cd(RH, 8))
         L.append('pass %s %d %d %s I:%s,I:%s,I:%s,I:%s' % (spv['scene'], grid[0], grid[1], ','.join(map(str, push)), col, hud, mv, dp))
     # frames: 0 = previous (N-1), 1 = real middle (N), 2 = current (N+1); vectors of frame 2 point back to frame 0
-    for i in range(3): scene(0, float(i), 1.0, 'C%d' % i, 'H%d' % i, 'MVX', 'DPX')
-    scene(1, 0.0, 1.0, 'CX', 'H0', 'MVX', 'DP0')
-    scene(1, 2.0, 2.0, 'CX', 'H0', 'MV2', 'DP2')
+    if cap:
+        # no real middle frame in a capture: C1 = the current frame (scores are then only a sanity check)
+        L.append('image CPS 1600 1000 rgba8 %s' % (cap + 'anterior.rgba')); L.append('image CCS 1600 1000 rgba8 %s' % (cap + 'atual.rgba'))
+        L.append('image DPF %d %d r32f %s' % (RW, RH, cap + 'profundidade.rgba')); L.append('image DPP %d %d r32f %s' % (RW, RH, cap + 'prof_anterior.rgba'))
+        for src, dst in (('CPS', 'C0'), ('CCS', 'C2'), ('CCS', 'C1')):
+            L.append('pass %s %d %d - S,T:%s,I:%s' % (spv['up'], cd(W4, 8), cd(H4, 8), src, dst))
+        L.append('pass %s %d %d %d,%d T:DPF,I:DP2' % (spv['vg_savedp'], cd(RW, 8), cd(RH, 8), RW, RH))   # copies into the r32f images used below
+        L.append('pass %s %d %d %d,%d T:DPP,I:DP0' % (spv['vg_savedp'], cd(RW, 8), cd(RH, 8), RW, RH))
+    else:
+        for i in range(3): scene(0, float(i), 1.0, 'C%d' % i, 'H%d' % i, 'MVX', 'DPX')
+        scene(1, 0.0, 1.0, 'CX', 'H0', 'MVX', 'DP0')
+        scene(1, 2.0, 2.0, 'CX', 'H0', 'MV2', 'DP2')
     g = '%d %d %d,%d' % (cd(EW, 8), cd(EH, 8), EW, EH)
     V = lambda name, binds, grid=g: L.append('pass %s %s %s' % (spv[name], grid, binds))
     V('vg_clear', 'B:KEY,B:IDXA,B:EXTB')
@@ -132,12 +145,14 @@ def main(argv=None):
     ap.add_argument('--set', action='append', default=[], help='FILE:OLD=>NEW source edit before compiling')
     ap.add_argument('--scene', default='', help='scene parameters, e.g. cam_v=24,box_v=60,rot=0.004')
     ap.add_argument('--crop', default='1500,700,1200', help='crop for sbs_crop.png: X,Y,W in 4K pixels')
+    ap.add_argument('--capture', default=None, help='prefix of a console capture (e.g. console-tests/cap1/cap3_) instead of the synthetic scene')
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     vkrun = tool('vkrun', 'VKRUN', os.path.join(ROOT, 'build', 'vkrun.exe'))
     spv = compile_all(os.path.join(a.out, 'spv'), a.set)
     sp = scene_params(a.scene)
-    jp = job(spv, a.out, sp, tuple(int(x) for x in a.crop.split(',')))
+    if a.capture: sp.update(rw=2304, rh=1296)
+    jp = job(spv, a.out, sp, tuple(int(x) for x in a.crop.split(',')), os.path.abspath(a.capture) if a.capture else None)
     r = subprocess.run([vkrun, jp], capture_output=True, text=True)
     if r.returncode: sys.exit('vkrun failed:\n' + r.stdout + r.stderr)
     times = {}

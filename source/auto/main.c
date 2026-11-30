@@ -74,8 +74,30 @@ static int unlocker_running(void) {
     if (strstr(ki->ki_comm, "gtavi_fps") || strstr(ki->ki_comm, "unlockfps")) { found = 1; break; } }
   free(buf); return found;
 }
+/* one LPZ at a time: a second launcher (loaded again without restarting the console) would run its own boot3 and injector
+ * on the same game - they race and write over each other's logs (p13 + p14, 2026-11-30). /data/lpz/auto.pid holds the
+ * running launcher's pid and the console's boot time; a pid from an earlier boot is stale and ignored */
+static int proc_comm(pid_t pid, char *out, size_t n) {
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}; struct kinfo_proc ki; size_t sz = sizeof ki;
+  if (sysctl(mib, 4, &ki, &sz, NULL, 0) || sz < sizeof ki) return -1;
+  snprintf(out, n, "%s", ki.ki_comm); return 0;
+}
+static long boot_time(void) {
+  int mib[2] = {CTL_KERN, KERN_BOOTTIME}; struct timeval tv; size_t sz = sizeof tv;
+  return sysctl(mib, 2, &tv, &sz, NULL, 0) ? 0 : (long)tv.tv_sec;
+}
+static int another_launcher(void) {
+  FILE *pf = fopen("/data/lpz/auto.pid", "r"); int op = 0; long ob = 0;
+  if (pf) { if (fscanf(pf, "%d %ld", &op, &ob) != 2) op = 0; fclose(pf); }
+  char me[32] = "", other[32] = "";
+  if (op > 0 && op != getpid() && ob && ob == boot_time() && !kill(op, 0) && !proc_comm(getpid(), me, sizeof me) &&
+      !proc_comm(op, other, sizeof other) && !strcmp(me, other)) return 1;
+  pf = fopen("/data/lpz/auto.pid", "w"); if (pf) { fprintf(pf, "%d %ld\n", getpid(), boot_time()); fclose(pf); }
+  return 0;
+}
 int main(void) {
   mkdir("/data/lpz", 0777);
+  if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
   g_log = fopen("/data/lpz/auto.txt", "w");
   logf2("lpz framegen auto " LPZ_VERSION ": residente");
   /* o que a frame gen precisa do GTA VI FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,

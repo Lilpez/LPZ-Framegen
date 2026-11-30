@@ -43,21 +43,26 @@ static const int RES_VAL[] = {50, 55, 60, 65, 67};
 struct settings {
   int fg, modo, res, sharp, fila, fps, c_menu, c_fg, fluxo, preset, gfx;   /* res, sharp, c_menu, c_fg, fluxo: indices; gfx: 0 Performance, 1 Native */
 };
-static struct settings g_set = {1, 7, 2, 4, 3, 0, 0, 1, 0, 1, 0};   /* padrao: Equilibrado (MihawkGen + Guard, fila 3), sem FPS na tela */   /* fila = fila_max: 2 menos atraso, 3 equilibrado, 0 sem limite */
+#ifdef DEFAULT_MGV   /* the Balanced/Responsive presets use Guard "vectors first" (mode 8) */
+#define MODO_BAL 8
+#else
+#define MODO_BAL 7
+#endif
+static struct settings g_set = {1, MODO_BAL, 2, 4, 3, 0, 0, 1, 0, 1, 0};   /* padrao: Equilibrado (MihawkGen + Guard, fila 3), sem FPS na tela */   /* fila = fila_max: 2 menos atraso, 3 equilibrado, 0 sem limite */
 static const int FLUXO_PCT[] = {50, 65, 75};
-static const char *const MODO_CFG[] = {"mihawk", "lossless", "qualidade", "vetores", "captura", "hibrido", "guard", "mihawkguard"};
-static const char *const MODO_NAME[] = {"MihawkGen (no Guard)", "Lossless", "Lossless Quality", "Game vectors", "Capture (test)", "Lossless + vectors", "Lossless + Guard", "MihawkGen + Guard"};
+static const char *const MODO_CFG[] = {"mihawk", "lossless", "qualidade", "vetores", "captura", "hibrido", "guard", "mihawkguard", "mgvetores"};
+static const char *const MODO_NAME[] = {"MihawkGen (no Guard)", "Lossless", "Lossless Quality", "Game vectors", "Capture (test)", "Lossless + vectors", "Lossless + Guard", "MihawkGen + Guard", "MihawkGen + Guard (vectors first)"};
 /* ordem no menu (Qualidade e Captura so pelo config) */
-static const int MODO_CICLO[] = {6, 7, 1, 0, 3, 4};
-#define NCICLO 6
+static const int MODO_CICLO[] = {6, 7, 8, 1, 0, 3, 4};
+#define NCICLO 7
 #define NMODO 4   /* o 5o (captura) so pelo config */
 #define NFLUXO 3
 /* PRESETS: o que a maioria precisa escolher. Mudar algo nas avancadas vira "Personalizado". */
 struct preset { const char *name, *d1, *d2; int modo, fila, lsfg; };
 static const struct preset PRESETS[] = {
   {"Best image",      "Lossless + Guard, very smooth.",         "Requires Lossless Scaling.",              6, 3, 1},
-  {"Balanced",        "MihawkGen + Guard, very smooth.",        "Recommended for most players.",     7, 3, 0},
-  {"Responsive",      "MihawkGen + Guard, lower input lag.",    "For players sensitive to input delay.",   7, 2, 0},
+  {"Balanced",        "MihawkGen + Guard, very smooth.",        "Recommended for most players.",     MODO_BAL, 3, 0},
+  {"Responsive",      "MihawkGen + Guard, lower input lag.",    "For players sensitive to input delay.",   MODO_BAL, 2, 0},
   {"Custom",          "Set in Advanced settings.",              "",                                         -1, -1, 0},
 };
 #define NPRESET 4
@@ -79,7 +84,12 @@ static const int g_has_cap = 0;
 #endif
 /* modes this build can run: MihawkGen (0), MihawkGen + Guard (7), Game vectors (3) with WITH_VG, Capture (4) with
  * WITH_CAP, all with Lossless */
-static int modo_ok(int m) { return g_has_lsfg || m == 0 || m == 7 || (m == 3 && g_has_vg) || (m == 4 && g_has_cap); }
+#ifdef WITH_MGV
+static const int g_has_mgv = 1;  /* "MihawkGen + Guard (vectors first)" compiled in */
+#else
+static const int g_has_mgv = 0;
+#endif
+static int modo_ok(int m) { return (g_has_lsfg && m != 8) || m == 0 || m == 7 || (m == 3 && g_has_vg) || (m == 4 && g_has_cap) || (m == 8 && g_has_mgv); }
 static void preset_apply(int i) { if (PRESETS[i].modo >= 0) { g_set.modo = PRESETS[i].modo; g_set.fila = PRESETS[i].fila; } g_set.preset = i; }
 static int preset_guess(void) {   /* config antigo, sem preset: acha o que bate */
   for (int i = 0; i < PRESET_CUSTOM; i++) if (PRESETS[i].modo == g_set.modo && PRESETS[i].fila == g_set.fila) return i;
@@ -89,6 +99,13 @@ static int g_res_boot = 2, g_gfx_boot;                             /* resolucao 
 static int g_vg_stage = 2;   /* vetores do jogo: 1 = so medir/projetar/preencher (gerado = copia do atual), 2 = completo */
 static int g_vg_hold = 0;    /* vetores do jogo: frame gen segurada ate achar as texturas definitivas */
 static int g_ib = 0;  /* desligado: no PS5 o INDIRECT_BUFFER vindo da lista do jogo travou a abertura */                                   /* lista por INDIRECT_BUFFER (lista_ib=0 desliga) */
+#ifdef DEV_AUTOCAP
+static int g_auto_cap = 1;     /* dev build: automatic capture once per session ("captura_auto=0" turns it off) */
+#else
+static int g_auto_cap = 0;     /* "captura_auto=1": automatic capture once per session (dev builds with WITH_CAP only) */
+#endif
+static int g_blind_on = 1, g_blind;   /* blind A/B (BLIND_AB builds): "teste_cego=0" turns it off; g_blind = this session is one */
+static int g_dev_phase, g_dev_modo;   /* automatic capture: 0 waiting, 1 capturing, 2 done; mode to go back to */
 static int g_modo_saved = 0, g_fluxo_saved = 0;        /* modo/fluxo gravados: so depois de 10 s rodando sem problema */
 
 #define CFG_PATH "/data/lpz/config.txt"
@@ -104,10 +121,12 @@ static void settings_load(void) {
     char l[128]; int v;
     while (fgets(l, sizeof l, c)) {
       if (cfg_int(l, "frame_gen", &v)) g_set.fg = v != 0;
-      if (!strncmp(l, "modo=", 5)) g_set.modo = !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
+      if (!strncmp(l, "modo=", 5)) g_set.modo = !strncmp(l + 5, "mgvetores", 9) ? 8 : !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
       if (cfg_int(l, "fluxo", &v) && v >= 0 && v < NFLUXO) g_set.fluxo = v;
       if (cfg_int(l, "res_pct", &v)) { int best = 0; for (int i = 0; i < NRES; i++) if (abs(RES_VAL[i] - v) < abs(RES_VAL[best] - v)) best = i; g_set.res = best; }
       if (cfg_int(l, "lista_ib", &v)) g_ib = v != 0;
+      if (cfg_int(l, "captura_auto", &v)) g_auto_cap = v != 0;
+      if (cfg_int(l, "teste_cego", &v)) g_blind_on = v != 0;
       if (cfg_int(l, "graficos_nativos", &v)) g_set.gfx = v != 0;
       if (cfg_int(l, "vg_etapa", &v)) g_vg_stage = v;
       if (cfg_int(l, "nitidez", &v) && v >= 0 && v < NSHARP) g_set.sharp = v;
@@ -129,8 +148,8 @@ static void settings_load(void) {
 static void settings_save(void) {
   FILE *c = fopen(CFG_PATH, "w");
   if (c) {
-    fprintf(c, "frame_gen=%d\npreset=%d\nmodo=%s\nres_pct=%d\ngraficos_nativos=%d\nnitidez=%d\nfila_max=%d\nfps_na_tela=%d\natalho_menu=%d\natalho_fg=%d\nfluxo=%d\nlista_ib=%d\nvg_etapa=%d\n",
-            g_set.fg, g_set.preset, MODO_CFG[g_modo_saved], RES_VAL[g_set.res], g_set.gfx, g_set.sharp, g_set.fila, g_set.fps, g_set.c_menu, g_set.c_fg, g_fluxo_saved, g_ib, g_vg_stage);
+    fprintf(c, "frame_gen=%d\npreset=%d\nmodo=%s\nres_pct=%d\ngraficos_nativos=%d\nnitidez=%d\nfila_max=%d\nfps_na_tela=%d\natalho_menu=%d\natalho_fg=%d\nfluxo=%d\nlista_ib=%d\nvg_etapa=%d\ncaptura_auto=%d\n",
+            g_set.fg, g_set.preset, MODO_CFG[g_modo_saved], RES_VAL[g_set.res], g_set.gfx, g_set.sharp, g_set.fila, g_set.fps, g_set.c_menu, g_set.c_fg, g_fluxo_saved, g_ib, g_vg_stage, g_auto_cap);
     fclose(c);
   }
 }

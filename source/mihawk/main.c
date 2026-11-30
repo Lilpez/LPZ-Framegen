@@ -334,7 +334,7 @@ static int ext_ready(void) { return g_ext_addr[0] && g_ext_addr[1] && g_ext_cnt[
 /* the game textures must fit the pipe's own vector/depth buffers: the vg_* shaders index them as y * EW + x, so a larger
  * texture would write past them. The 60% pipes (LH50, LG50, MG = Balanced) size them for 2304x1296; the rest for 67% */
 static int ext_fits(const struct lp_pipe *p) {
-  int p60 = p == &LH50 || p == &LG50 || p == &MG;
+  int p60 = p == &LH50 || p == &LG50 || p == &MG || p == &MGV;
   return g_ext_w[0] <= (p60 ? 2304u : 2580u) && g_ext_h[0] <= (p60 ? 1296u : 1452u);
 }
 static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
@@ -430,11 +430,16 @@ static int pipe_upload(pid_t pid, FILE *f, struct mh_state *s) {
 /* protecao contra queda na montagem de um modo: marcador com o tipo; apagado depois de 15 s gerando quadros */
 #define MODE_GUARD "/data/lpz/modo_em_teste"
 static int g_guard_msg = -2, g_guard_on, g_guard_t = -1; static uint64_t g_guard_frames;
+static uint8_t g_kind_ok[16];   /* modes that already ran 15 s cleanly in this game session */
 static void guard_set(uint32_t kind) {
+  /* a mode that already proved itself this session is not re-armed: closing the game soon after switching back to it
+   * (e.g. after the automatic capture) is not a crash of that mode (p12 -> p13: false alarm, settings forced to Balanced) */
+  if (kind < 16 && g_kind_ok[kind]) { remove(MODE_GUARD); g_guard_on = 0; g_guard_t = 0; return; }
   FILE *gm = fopen(MODE_GUARD, "w"); if (gm) { fprintf(gm, "%u\n", kind); fclose(gm); }
   g_guard_on = 0; g_guard_t = -1;                        /* o laco principal arma a contagem */
 }
-static uint32_t want_kind(void) { if (!g_has_lsfg) return g_set.modo == 7 ? 9u : (g_set.modo == 3 && g_has_vg) ? 6u : (g_set.modo == 4 && g_has_cap) ? 5u : 0u;
+static uint32_t want_kind(void) { if (g_set.modo == 8) return g_has_mgv ? 10u : 9u;
+  if (!g_has_lsfg) return g_set.modo == 7 ? 9u : (g_set.modo == 3 && g_has_vg) ? 6u : (g_set.modo == 4 && g_has_cap) ? 5u : 0u;
   return g_set.modo == 7 ? 9u : g_set.modo == 6 ? 8u : g_set.modo == 5 ? 7u : g_set.modo == 4 ? 5u : g_set.modo == 3 ? 6u : g_set.modo == 2 ? 4u : g_set.modo == 1 ? 1u + (uint32_t)g_set.fluxo : 0u; }
 static uint64_t kind_size(uint32_t kind) { return kind ? LP_PIPES[kind - 1]->total : MP_OFF_TOTAL; }
 /* espaco que sobra na lista do jogo a cada quadro (os quadros pulados acontecem quando falta) */
@@ -577,7 +582,7 @@ static int cap_once(pid_t pid, FILE *f, struct mh_state *s, const char *pre, int
   static const char *nome2[8] = {"anterior", "atual", "gerado", "cand0", "cand1", "cand2", "cand3", "x"};
   static const char *nome3[8] = {"anterior", "atual", "gerado", "gerado_zoom", "profundidade", "vetores", "x", "x"};
   static const char *nome1[8] = {"anterior", "atual", "vetores", "profundidade", "prof_anterior", "x", "x", "x"};
-  const char *const *nome = lp == &LPCAP ? nome1 : (lp == &LG50 || lp == &MG) ? nome3 : (lp == &VGP || lp == &LH50) ? nome2 : nome0;
+  const char *const *nome = lp == &LPCAP ? nome1 : (lp == &LG50 || lp == &MG || lp == &MGV) ? nome3 : (lp == &VGP || lp == &LH50) ? nome2 : nome0;
   uint8_t *b = malloc(2304 * 1296 * 4); if (!b) return 0;
   for (int j = 0; j < 8; j++) {
     if (!lp->cap_img[j]) continue;
@@ -657,12 +662,24 @@ int main(void) {
     FILE *gm = fopen(MODE_GUARD, "r"); int bad = -1; if (gm) { if (fscanf(gm, "%d", &bad) != 1) bad = -1; fclose(gm); }
     remove(MODE_GUARD);
     /* volta para o padrao testado (MihawkGen + Guard, preset Balanced); se foi ele que caiu, MihawkGen sem Guard */
-    if (bad == 9) { g_set.modo = 0; g_set.preset = PRESET_CUSTOM; } else { g_set.modo = 7; g_set.preset = 1; }
+    if (bad == 9) { g_set.modo = 0; g_set.preset = PRESET_CUSTOM; } else if (bad == 10) { g_set.modo = 7; g_set.preset = PRESET_CUSTOM; } else { g_set.modo = 7; g_set.preset = 1; }   /* 10 crashed: plain Balanced, kept by "Custom" (the preset may mean mode 8) */
     g_set.fluxo = 0; g_modo_saved = g_set.modo; g_fluxo_saved = 0; settings_save();
     g_guard_msg = bad;
     notify(g_set.modo == 7 ? "LPZ Framegen: the last mode crashed the game - switched back to Balanced (MihawkGen + Guard)"
                            : "LPZ Framegen: MihawkGen + Guard crashed the game - switched to MihawkGen (no Guard)");
   }
+#ifdef BLIND_AB
+  /* blind A/B (dev builds): each game session runs Balanced (A) or Game vectors (B) at random; only this log says which.
+   * Not saved to the config; teste_cego=0 turns it off; skipped after a crash (the guard above already chose the mode) */
+  /* with WITH_MGV the pair is Balanced vs Balanced with Guard "vectors first"; otherwise Balanced vs Game vectors */
+  int blind_b = g_has_mgv ? 8 : 3;
+  if (g_blind_on && g_guard_msg == -2 && (g_has_mgv || g_has_vg) && (g_set.modo == 7 || g_set.modo == blind_b)) {
+    struct timespec ts; clock_gettime(CLOCK_REALTIME, &ts);
+    uint32_t r = (uint32_t)ts.tv_nsec ^ (uint32_t)(ts.tv_nsec >> 13) ^ (uint32_t)ts.tv_sec; r ^= r >> 7; r ^= r >> 3;
+    g_blind = 1; g_set.modo = (r & 1) ? blind_b : 7;
+    fprintf(f, "teste cego: esta sessao = %s\n", g_set.modo == 8 ? "B (Balanced, Guard vectors first)" : g_set.modo == 3 ? "B (Game vectors)" : "A (Balanced)");
+  }
+#endif
   pid_t pid = find_game(); fprintf(f, "lpz framegen mihawk " LPZ_VERSION " modo=%d pid=%d passes=%d kernels=%d total=%#llx\n", MODE, pid, MP_NPASSES, MP_NKERNELS, MP_OFF_TOTAL);
   if (pid < 0) { fclose(f); notify("LPZ Framegen: open GTA VI first"); return 1; }
   uint8_t cur[5]; kernel_proc_copyout(pid, HOOK, cur, 5);
@@ -709,7 +726,7 @@ int main(void) {
   }
   /* the memory we borrow must be free: zero, or our own routine/state left by an earlier start in this game session.
    * Another game patch living there would be overwritten and the game would crash (LPZ PR #12) */
-  { static uint8_t was[MH_BLOB_MAX], st[0xF00]; int used = 0;
+  { static uint8_t was[sizeof BLOB], st[0xF00];   /* only the bytes we write: VI-Patch keeps code at 0x936B880, inside MH_BLOB_MAX but past our routine */ int used = 0;
     _Static_assert(sizeof BLOB <= MH_BLOB_MAX, "blob too large for the free code area");
     if (kernel_proc_copyout(pid, MH_BLOB_ADDR, was, sizeof was) || kernel_proc_copyout(pid, MH_STATE_ADDR, st, sizeof st)) { fprintf(f, "falha leitura (area livre)\n"); fclose(f); return 1; }
     if (memcmp(was, BLOB, 20)) for (size_t j = 0; j < sizeof was; j++) used |= was[j];            /* not our routine */
@@ -816,21 +833,37 @@ int main(void) {
         guard_set(want_kind());   /* troca de modo pelo menu: desmonta e monta o outro */
         uint32_t old_kind = s.pipe_kind; int r = pipe_switch(pid, f, &s, want_kind());
         snprintf(g_msg, sizeof g_msg, r ? "  Ready: %s" : "  Switch failed: reverting", MODO_NAME[g_set.modo]);
-        if (!r) { static const int K2M[] = {0, 1, 1, 1, 2, 4, 3, 5, 6, 7}; g_set.modo = old_kind <= 9 ? K2M[old_kind] : 1; if (old_kind >= 1 && old_kind <= 3) g_set.fluxo = (int)old_kind - 1; pipe_switch(pid, f, &s, old_kind); }
+        if (!r) { static const int K2M[] = {0, 1, 1, 1, 2, 4, 3, 5, 6, 7, 8}; g_set.modo = old_kind <= 10 ? K2M[old_kind] : 1; if (old_kind >= 1 && old_kind <= 3) g_set.fluxo = (int)old_kind - 1; pipe_switch(pid, f, &s, old_kind); }
         ui_push(pid);
         RD(); t_switch = t; gen_switch = s.gen_frames;
       }
-      if ((g_modo_saved != g_set.modo || g_fluxo_saved != g_set.fluxo) && want_kind() == s.pipe_kind && t - t_switch >= 10 && s.gen_frames > gen_switch + 200) {
+      if (g_dev_phase != 1 && !g_blind && (g_modo_saved != g_set.modo || g_fluxo_saved != g_set.fluxo) && want_kind() == s.pipe_kind && t - t_switch >= 10 && s.gen_frames > gen_switch + 200) {
         g_modo_saved = g_set.modo; g_fluxo_saved = g_set.fluxo; settings_save(); fprintf(f, "modo %d confirmado e gravado\n", g_set.modo);
       }
-      if (g_guard_on && t - g_guard_t >= 15 && s.stage == 5 && s.gen_frames + s.solo_frames > g_guard_frames + 300) { remove(MODE_GUARD); g_guard_on = 0; fprintf(f, "protecao: modo %u ok\n", s.pipe_kind); }
+      if (g_guard_on && t - g_guard_t >= 15 && s.stage == 5 && s.gen_frames + s.solo_frames > g_guard_frames + 300) { remove(MODE_GUARD); g_guard_on = 0; if (s.pipe_kind < 16) g_kind_ok[s.pipe_kind] = 1; fprintf(f, "protecao: modo %u ok\n", s.pipe_kind); }
       if (!g_guard_on && g_guard_t < 0) { g_guard_t = t; g_guard_frames = s.gen_frames + s.solo_frames; g_guard_on = 1; }
       if (t == 30 && g_ib && s.gen_frames + s.solo_frames > 300) { remove("/data/lpz/ib_em_teste"); fprintf(f, "lista por ponteiro: ok\n"); }
       if (!access("/data/lpz/capturar", F_OK)) { remove("/data/lpz/capturar"); capture(pid, f, &s); RD(); }
       /* Capture (test) mode: 10 captures by itself, 5 s apart, once the game textures are found (no file to create) */
-      { static int auto_caps; if (s.pipe_kind == 5 && s.stage == 5 && !g_vg_hold && auto_caps < 10 && t % 5 == 4) {
-          auto_caps++; capture(pid, f, &s); RD();
-          if (auto_caps == 10) notify("LPZ Framegen: 10 captures done - switch back to Balanced"); } }
+      /* dev builds (WITH_CAP): once per game session, 90 s after frame gen starts in Balanced, switch to Capture by itself,
+       * take 10 captures 3 s apart, and switch back to Balanced. Not saved to the config. Off with captura_auto=0, and skipped
+       * when capture crashed the game last time (crash marker of kind 5) */
+      { static int auto_caps;
+        if (g_has_cap && g_auto_cap && g_dev_phase == 0 && g_guard_msg != 5 && s.stage == 5 && !g_vg_hold && !g_menu_open &&
+            (s.pipe_kind == 9 || s.pipe_kind == 10) && t - t_vg_on >= 90) {
+          g_dev_phase = 1; g_dev_modo = g_set.modo; g_set.modo = 4;
+          fprintf(f, "t=%d captura automatica: comeco\n", t);
+          notify("LPZ Framegen dev: capturing for 30 s - spin the camera around your character");
+        }
+        if (s.pipe_kind == 5 && s.stage == 5 && !g_vg_hold && auto_caps < 10 && t % 3 == 0) {
+          auto_caps++;
+          { char pre[64]; snprintf(pre, sizeof pre, "/data/lpz/cap%d_", ++g_cap_n); cap_once(pid, f, &s, pre, 1); }   /* quiet: one notification at the start and one at the end */
+          RD();
+          if (auto_caps == 10) {
+            if (g_dev_phase == 1) { g_dev_phase = 2; g_set.modo = g_dev_modo; fprintf(f, "t=%d captura automatica: fim, voltando ao modo %d\n", t, g_set.modo);
+                                    notify("LPZ Framegen dev: captures done - back to 60 FPS"); }
+            else notify("LPZ Framegen: 10 captures done - switch back to Balanced");
+          } } }
       if (!access("/data/lpz/gravar", F_OK)) { remove("/data/lpz/gravar"); record(pid, f, &s); RD(); }
       if (t == 20 || (t > 0 && t % 120 == 0)) space_report(f, &s);
       if (g_vg_hold && s.stage == 5 && t % 5 == 0 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {

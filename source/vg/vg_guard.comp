@@ -58,7 +58,9 @@ void main() {
 			// algo perto se move diferente o bastante para o fantasma dele chegar ate aqui
 			if ((rel > 2.0 + 0.2 * length(m0) && (j < 8 || rel * 0.8 + 6.0 > rj)) || dq > d00 * 1.6 + 1e-6 || d00 > dq * 1.6 + 1e-6) near = true;
 		}
+#ifndef VECTORS_FIRST
 		if (!near) return;                                      // longe de bordas: o pixel do Lossless fica como esta
+#endif
 	}
 	uint w = idx.i[ri.y * pc.EW + ri.x];
 	vec2 mh = vec2(0.0); float dh = 0.0;
@@ -83,9 +85,28 @@ void main() {
 	// o atual confere: so ele (deslocado) - misturar com o anterior deixa membros/cabelo duplicados
 	vec3 outc = c_ok ? cs : p_ok ? ps : (hudat(co) < 0.02 ? cs : hudat(po) < 0.02 ? ps : c0);
 	vec3 G = imageLoad(outi, o).rgb;                          // o pixel que o Lossless gerou
+#ifdef VECTORS_FIRST
+	/* the game's vector is trusted where the point it describes looks the same in both real frames (photometric
+	 * consistency): exact vectors (the world under a moving camera) pass, and there the colour boxes are not needed.
+	 * Foliage in the wind, smoke, water have vectors that ignore their own motion and fail: Guard decides as in Balanced */
+	float tolV = 0.03 + 0.08 * maxc(max(cs, ps));
+	bool consistent = c_ok && p_ok && maxc(abs(cs - ps)) < tolV;
+	/* never on an outline: within 2 render pixels of a depth edge the vector texture (render size, coarser than 4K) mixes the
+	 * character's motion and the background's, and an edge pixel moved by the wrong one leaves an echo of the body's outline
+	 * (console, p10). There the Balanced rules decide. */
+	const ivec2 EDGE[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
+	float dc = texelFetch(dpt, ri, 0).x;
+	for (int j = 0; j < 8 && consistent; j++) {
+		float dq = texelFetch(dpt, clamp(ri + EDGE[j], ivec2(0), ivec2(RW - 1, RH - 1)), 0).x;
+		if (dq > dc * 1.25 + 1e-6 || dc > dq * 1.25 + 1e-6) consistent = false;
+	}
+#define VF_SKIP && !consistent
+#else
+#define VF_SKIP
+#endif
 	// caixa de cores (min/max) na vizinhanca 3x3 do lugar certo no atual e no anterior
 	vec3 cmn = vec3(1.0), cmx = vec3(0.0), pmn = vec3(1.0), pmx = vec3(0.0);
-	for (int j = 0; j < 9; j++) {
+	for (int j = 0; j < 9 VF_SKIP; j++) {
 		vec2 off = vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5;
 		vec3 a = samp4k(curt, co + off), b = samp4k(prevt, po + off);
 		cmn = min(cmn, a); cmx = max(cmx, a); pmn = min(pmn, b); pmx = max(pmx, b);
@@ -97,7 +118,7 @@ void main() {
 	// asfalto. Se o pixel do gerador existe no MESMO lugar da tela no atual E no anterior, e coisa que acompanha a camera
 	// (carro, sombra dele): fica como o gerador fez. (Fantasma de algo que passou nao esta nos dois -> continua pego.)
 	vec3 smn = vec3(1.0), smx = vec3(0.0), tmn = vec3(1.0), tmx = vec3(0.0);
-	for (int j = 0; j < 9; j++) {
+	for (int j = 0; j < 9 VF_SKIP; j++) {
 		vec2 off = vec2(o) + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5;
 		vec3 a = samp4k(curt, off), b = samp4k(prevt, off);
 		smn = min(smn, a); smx = max(smx, a); tmn = min(tmn, b); tmx = max(tmx, b);
@@ -105,7 +126,26 @@ void main() {
 	bool inS = all(greaterThanEqual(G, smn - TOL)) && all(lessThanEqual(G, smx + TOL)) &&
 	           all(greaterThanEqual(G, tmn - TOL)) && all(lessThanEqual(G, tmx + TOL));
 	bool judge = c_ok || p_ok;                                  // da para conferir (algum quadro de referencia vale)
+#ifdef VECTORS_FIRST
+	/* vectors first: where the vector is consistent its sample is the frame - exact for the world under a moving camera,
+	 * where the network's low-resolution flow breaks thin bright things and erodes outlines (generated frames ~3% darker
+	 * at night, halo; bench on night captures). Elsewhere the Balanced rules. (First version trusted every checkable
+	 * vector: foliage in the wind ghosted, console 2026-11-30.) */
+	/* uncovered background (one real frame shows it, the other has something in front: c_ok != p_ok): the frame that shows
+	 * it is taken, not the network's guess there - its guess was the dark echo beside the head (daylight captures, p12) */
+	/* hair (its depth dithers between neighbours and it has no vectors of its own): moved with the head, sharp, from the
+	 * frame that checks out - not the network's guess (stray strands, speckle above the neck, console p13) nor a 50/50 blend */
+	float hd0 = texelFetch(dpt, cri, 0).x; int hflips = 0;
+	for (int j = 0; j < 4; j++) {
+		ivec2 q = clamp(cri + ivec2(j == 0 ? 1 : j == 1 ? -1 : 0, j == 2 ? 1 : j == 3 ? -1 : 0), ivec2(0), ivec2(RW - 1, RH - 1));
+		float dq = texelFetch(dpt, q, 0).x;
+		if (dq > hd0 * 1.3 + 1e-6 || hd0 > dq * 1.3 + 1e-6) hflips++;
+	}
+	bool hair = judge && hflips >= 3;
+	bool bad = consistent || hair || (c_ok != p_ok) || (judge && !((c_ok && inC) || (p_ok && inP) || inS));
+#else
 	bool bad = judge && !((c_ok && inC) || (p_ok && inP) || inS);   // inventado: nao existe em nenhum dos dois
+#endif
 	vec3 res = G;
 	if (bad) {
 		res = c_ok ? cs : ps;                                   // versao segura (atual deslocado pelo vetor; senao o anterior)
@@ -116,7 +156,9 @@ void main() {
 			float dq = texelFetch(dpt, q, 0).x;
 			if (dq > d0 * 1.3 + 1e-6 || d0 > dq * 1.3 + 1e-6) flips++;
 		}
+#ifndef VECTORS_FIRST
 		if (flips >= 3) res = (cs + ps) * 0.5;
+#endif
 	}
 	if (hudat(vec2(o)) > 0.02) res = c0;                       // o proprio HUD: parado, do quadro atual
 	if (ext.e[2] < uint(RW * RH) / 4000u) res = G;             // cena parada no jogo (menu/pausa): fica o do Lossless

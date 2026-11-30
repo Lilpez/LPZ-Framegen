@@ -21,6 +21,7 @@ NONE = os.environ.get('LSFG_NONE', '0') == '1'
 MIHAWKG = os.environ.get('LSFG_MIHAWK', '0') == '1'  # MihawkGen + Guard (o MihawkGen gera no lugar do Lossless)
 GUARD = os.environ.get('LSFG_GUARD', '0') == '1' or MIHAWKG    # Lossless + Guard (confere e so corrige o pixel inventado)
 HYB = os.environ.get('LSFG_HYB', '0') == '1' or GUARD        # hibrido: Lossless + bordas refeitas com os vetores do jogo
+GUARD_VF = os.environ.get('LSFG_GUARD_VF', '0') == '1'   # Guard 'vectors first' (vg_guard_vf): the game's vectors wherever they check out
 VG = os.environ.get('LSFG_VG', '0') == '1'          # frame gen com os vetores do jogo (fg/vg), sem o LSFG      # so captura (bancada da frame gen com vetores do jogo), sem o LSFG   # secao de captura (diagnostico) no fim do generate
 # ids dos shaders: qualidade = performance - 23 (lsfg-vk)
 SID = (lambda s: s - 23 if QUALITY and s >= 280 else s)
@@ -28,7 +29,7 @@ cd = lambda a, b: -(-a // b)
 
 # ---- kernels
 MIHAWK = os.path.join(HERE, '..', 'mihawk')
-EXTRA = {'overlay': (3, [3]), 'menu': (0, [3, 7]), 'boxcopy': (6, [3, 3]), 'raw32': (2, [3, 3]), 'rawmv': (2, [2, 3]), 'rawdp': (2, [2, 3]), 'down4k': (0, [3, 3]), 'rawcol': (2, [2, 3]), 'rawmvf': (2, [2, 3]), 'rawdpf': (2, [2, 3]), 'vg_clear': (2, [7, 7, 7]), 'vg_ext': (2, [2, 2, 2, 2, 7]), 'vg_splat1': (2, [2, 2, 7, 7]), 'vg_splat2': (2, [2, 2, 7, 7, 7]), 'vg_fill_fg': (2, [2, 7, 7, 7]), 'vg_fill_32': (2, [2, 7, 7, 7]), 'vg_fill_16': (2, [2, 7, 7, 7]), 'vg_fill_8': (2, [2, 7, 7, 7]), 'vg_fill_4': (2, [2, 7, 7, 7]), 'vg_fill_2': (2, [2, 7, 7, 7]), 'vg_fill_1': (2, [2, 7, 7, 7]), 'vg_compose': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_hybrid': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_savedp': (2, [2, 3]), 'reccol': (2, [2, 3])}           # kernels do LPZ (contador, menu): push dwords, tipos
+EXTRA = {'overlay': (3, [3]), 'menu': (0, [3, 7]), 'boxcopy': (6, [3, 3]), 'raw32': (2, [3, 3]), 'rawmv': (2, [2, 3]), 'rawdp': (2, [2, 3]), 'down4k': (0, [3, 3]), 'rawcol': (2, [2, 3]), 'rawmvf': (2, [2, 3]), 'rawdpf': (2, [2, 3]), 'vg_clear': (2, [7, 7, 7]), 'vg_ext': (2, [2, 2, 2, 2, 7]), 'vg_splat1': (2, [2, 2, 7, 7]), 'vg_splat2': (2, [2, 2, 7, 7, 7]), 'vg_fill_fg': (2, [2, 7, 7, 7]), 'vg_fill_32': (2, [2, 7, 7, 7]), 'vg_fill_16': (2, [2, 7, 7, 7]), 'vg_fill_8': (2, [2, 7, 7, 7]), 'vg_fill_4': (2, [2, 7, 7, 7]), 'vg_fill_2': (2, [2, 7, 7, 7]), 'vg_fill_1': (2, [2, 7, 7, 7]), 'vg_compose': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_hybrid': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard_vf': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_savedp': (2, [2, 3]), 'reccol': (2, [2, 3])}           # kernels do LPZ (contador, menu): push dwords, tipos
 VGDIR = os.path.join(HERE, '..', 'vg', 'out')
 MH_NZ = {}                                   # kernels do MihawkGen: tamanho do grupo em z (conv)
 XPUSH = {}                                   # passe -> push fixos (ate 8 dwords) dos kernels do MihawkGen
@@ -44,10 +45,18 @@ def kernel_info(sid):
         code = open(kpath(sid, 'bin'), 'rb').read(); i = d.find(code[:32]); assert i > 0, sid
     else:                                                            # RADV ajustado (sem LLVM): codigo tirado do cache
         code, i = cache_code(kpath(sid, 'cache'))
-    base = i - 1320
-    w = lambda o: struct.unpack_from('<I', d, o + base)[0]
     dis = txt.split('disasm:', 1)[1]
     assert 'scratch_load' not in dis and 'scratch_store' not in dis, '%s usa scratch flat' % sid
+    # COMPUTE_PGM_RSRC1/2 in the cache header: at 0xcc/0xd0 when the code starts at 1320 (the Mesa that built the committed
+    # shaders), elsewhere in other Mesa versions (26.0: code at 928, words at 216/220). Found by their pattern instead:
+    # RSRC1 with the float-mode/IEEE bits all LPZ shaders have, RSRC2 right after it with a sane user SGPR count.
+    # Exactly one pair must match.
+    cand = [o for o in range(0, i - 8, 4) if (struct.unpack_from('<I', d, o)[0] & 0xffffffc0) == 0x602c0000
+            and 1 <= (struct.unpack_from('<I', d, o + 4)[0] >> 1) & 31 <= 16 and struct.unpack_from('<I', d, o + 4)[0] >> 13 == 0]
+    assert len(cand) == 1, (sid, cand)
+    base = cand[0] - 0xcc
+    assert i != 1320 or base == 0, (sid, base)            # the committed shaders keep their old reading
+    w = lambda o: struct.unpack_from('<I', d, o + base)[0]
     r1, r2 = w(0xcc), w(0xd0)
     scratch = w(200) if r2 & 1 else 0                                # bytes de scratch por wave (transbordo por buffer)
     assert (r2 >> 10) & 1 == 0, sid                                  # sem TG_SIZE
@@ -281,7 +290,7 @@ if HYB:    # depois do generate do Lossless: so as bordas de profundidade sao re
     V('vg_fill_fg', [T(-21), Bf(a), Bf(b), Bf(EXTB)]); a, b = b, a
     for st in (32, 16, 8, 4, 2, 1):
         V('vg_fill_%d' % st, [T(-21), Bf(a), Bf(b), Bf(EXTB)]); a, b = b, a
-    V('vg_guard' if GUARD else 'vg_hybrid', [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(a), Bf(EXTB), S(GAME_GEN)], W, H)
+    V(('vg_guard_vf' if GUARD_VF else 'vg_guard') if GUARD else 'vg_hybrid', [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(a), Bf(EXTB), S(GAME_GEN)], W, H)
     VG_TAIL = lambda: V('vg_savedp', [T(-21), S(PREVD)])
     # gravacao (diagnostico), 640x360 cada, memoria propria (o que ficasse no espaco reusado seria sobrescrito no quadro
     # seguinte, antes da copia): anterior, atual e gerado inteiros (reduzidos 6x) + gerado em resolucao cheia no carro

@@ -60,7 +60,7 @@ def kernel_info(sid):
                 movk=len(re.findall(r's_movk_i32 imm:-32768', dis)))
 kernels = []; kidx = {}
 def K(sid):
-    if MIHAWKG and isinstance(sid, int): return 0      # MihawkGen + Guard: nada do Lossless (nem precisa dos arquivos dele)
+    if (MIHAWKG or VG) and isinstance(sid, int): return 0   # MihawkGen + Guard / vetores do jogo: nada do Lossless (nem precisa dos arquivos dele)
     sid = SID(sid) if isinstance(sid, int) else sid
     if sid not in kidx:
         kidx[sid] = len(kernels); kernels.append(kernel_info(sid))
@@ -117,7 +117,7 @@ for i in range(MIPS):
 # ---- passes. mode: 2 = sempre (ao vivo); 5 + h = so na variante de historico h; 4 = lista "so o jogo"
 passes = []
 def P(sid, gx, gy, binds, mode=2):
-    if MIHAWKG and isinstance(sid, int): return   # passes do Lossless
+    if (MIHAWKG or VG) and isinstance(sid, int): return   # passes do Lossless
     passes.append(dict(k=K(sid), gx=gx, gy=gy, binds=binds, mode=mode))
 g = lambda n, s: (n + (1 << s) - 1) >> s
 

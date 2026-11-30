@@ -13,6 +13,7 @@
 # Optional:
 #   LPZ_VERSION=...   version string shown in the start-up notification and logs (default: git describe)
 #   EXTRA_CFLAGS=...  extra -D flags for the injector (feature flags for test builds)
+#   WITH_VG=1         also build the "Game vectors" mode (selectable in the menu; Balanced stays the default)
 #   BOOT3_CFLAGS=...  flags for boot3 (default -DWAIT_FOREVER; empty = as in the v1.1.1 release)
 #   OUT=dir           output folder (default build/)
 set -euo pipefail
@@ -46,6 +47,11 @@ fi
 
 # 2. GPU sequence for Balanced (MihawkGen + Guard): writes source/mihawk/pipe.h, weights.bin, source/lsfg/lsfg_pipe_mg.h
 ( cd "$ROOT/source/lsfg" && LSFG_MIHAWK=1 LSFG_NAME=MG "$PY" -I -B mklsfg.py )
+# optional "Game vectors" mode (vectors-only generator, workstream A0): WITH_VG=1 -> source/lsfg/lsfg_pipe_vgp.h, -DWITH_VG
+if [ "${WITH_VG:-0}" = 1 ]; then
+  ( cd "$ROOT/source/lsfg" && LSFG_VG=1 LSFG_NAME=VGP "$PY" -I -B mklsfg.py )
+  EXTRA_CFLAGS="$EXTRA_CFLAGS -DWITH_VG"
+fi
 
 # 3. menu font and the in-game blob (flip hook)
 cd "$ROOT/source/mihawk"

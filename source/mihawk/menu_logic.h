@@ -48,8 +48,8 @@ static const int FLUXO_PCT[] = {50, 65, 75};
 static const char *const MODO_CFG[] = {"mihawk", "lossless", "qualidade", "vetores", "captura", "hibrido", "guard", "mihawkguard"};
 static const char *const MODO_NAME[] = {"MihawkGen (no Guard)", "Lossless", "Lossless Quality", "Game vectors", "Capture (test)", "Lossless + vectors", "Lossless + Guard", "MihawkGen + Guard"};
 /* ordem no menu (Qualidade e Captura so pelo config) */
-static const int MODO_CICLO[] = {6, 7, 1, 0};
-#define NCICLO 4
+static const int MODO_CICLO[] = {6, 7, 1, 0, 3};
+#define NCICLO 5
 #define NMODO 4   /* o 5o (captura) so pelo config */
 #define NFLUXO 3
 /* PRESETS: o que a maioria precisa escolher. Mudar algo nas avancadas vira "Personalizado". */
@@ -67,6 +67,13 @@ static int g_has_lsfg = 0;   /* versao de distribuicao: so MihawkGen */
 #else
 static int g_has_lsfg = 1;   /* Lossless disponivel (shaders do Lossless.dll do jogador) */
 #endif
+#ifdef WITH_VG
+static const int g_has_vg = 1;   /* "Game vectors" compiled in (no Lossless needed) */
+#else
+static const int g_has_vg = 0;
+#endif
+/* modes this build can run: MihawkGen (0), MihawkGen + Guard (7), Game vectors (3) with WITH_VG, all with Lossless */
+static int modo_ok(int m) { return g_has_lsfg || m == 0 || m == 7 || (m == 3 && g_has_vg); }
 static void preset_apply(int i) { if (PRESETS[i].modo >= 0) { g_set.modo = PRESETS[i].modo; g_set.fila = PRESETS[i].fila; } g_set.preset = i; }
 static int preset_guess(void) {   /* config antigo, sem preset: acha o que bate */
   for (int i = 0; i < PRESET_CUSTOM; i++) if (PRESETS[i].modo == g_set.modo && PRESETS[i].fila == g_set.fila) return i;
@@ -106,7 +113,7 @@ static void settings_load(void) {
     }
     fclose(c);
   }
-  if (!g_has_lsfg && g_set.modo != 0 && g_set.modo != 7) { g_set.modo = 7; if (PRESETS[g_set.preset].lsfg) g_set.preset = 1; }   /* sem Lossless: MihawkGen + Guard */
+  if (!modo_ok(g_set.modo)) { g_set.modo = 7; if (PRESETS[g_set.preset].lsfg) g_set.preset = 1; }   /* sem Lossless: MihawkGen + Guard */
   if (!g_has_lsfg && PRESETS[g_set.preset].lsfg) g_set.preset = 1;
   if (!have_preset) g_set.preset = preset_guess();
   if (g_set.preset != PRESET_CUSTOM) preset_apply(g_set.preset);
@@ -266,7 +273,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
       case IT_CLOSE: if (pressed & BT_CROSS) { g_menu_open = 0; settings_save(); } break;
       } else switch (g_sel) {
       case AV_MODO: { int ci = 0; for (int q = 0; q < NCICLO; q++) if (MODO_CICLO[q] == g_set.modo) ci = q;
-        int tries = 0; do { ci = (ci + NCICLO + d) % NCICLO; } while (++tries < NCICLO && !g_has_lsfg && MODO_CICLO[ci] != 0 && MODO_CICLO[ci] != 7);
+        int tries = 0; do { ci = (ci + NCICLO + d) % NCICLO; } while (++tries < NCICLO && !modo_ok(MODO_CICLO[ci]));
         g_set.modo = MODO_CICLO[ci]; g_set.preset = PRESET_CUSTOM; } snprintf(g_msg, sizeof g_msg, "  Mode changes when the menu closes"); break;
       case AV_FLUXO: g_set.fluxo = (g_set.fluxo + NFLUXO + d) % NFLUXO; g_set.preset = PRESET_CUSTOM; break;
       case AV_RES: g_set.res = (g_set.res + NRES + d) % NRES;

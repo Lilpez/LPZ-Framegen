@@ -434,7 +434,7 @@ static void guard_set(uint32_t kind) {
   FILE *gm = fopen(MODE_GUARD, "w"); if (gm) { fprintf(gm, "%u\n", kind); fclose(gm); }
   g_guard_on = 0; g_guard_t = -1;                        /* o laco principal arma a contagem */
 }
-static uint32_t want_kind(void) { if (!g_has_lsfg) return g_set.modo == 7 ? 9u : (g_set.modo == 3 && g_has_vg) ? 6u : 0u;
+static uint32_t want_kind(void) { if (!g_has_lsfg) return g_set.modo == 7 ? 9u : (g_set.modo == 3 && g_has_vg) ? 6u : (g_set.modo == 4 && g_has_cap) ? 5u : 0u;
   return g_set.modo == 7 ? 9u : g_set.modo == 6 ? 8u : g_set.modo == 5 ? 7u : g_set.modo == 4 ? 5u : g_set.modo == 3 ? 6u : g_set.modo == 2 ? 4u : g_set.modo == 1 ? 1u + (uint32_t)g_set.fluxo : 0u; }
 static uint64_t kind_size(uint32_t kind) { return kind ? LP_PIPES[kind - 1]->total : MP_OFF_TOTAL; }
 /* espaco que sobra na lista do jogo a cada quadro (os quadros pulados acontecem quando falta) */
@@ -827,6 +827,10 @@ int main(void) {
       if (!g_guard_on && g_guard_t < 0) { g_guard_t = t; g_guard_frames = s.gen_frames + s.solo_frames; g_guard_on = 1; }
       if (t == 30 && g_ib && s.gen_frames + s.solo_frames > 300) { remove("/data/lpz/ib_em_teste"); fprintf(f, "lista por ponteiro: ok\n"); }
       if (!access("/data/lpz/capturar", F_OK)) { remove("/data/lpz/capturar"); capture(pid, f, &s); RD(); }
+      /* Capture (test) mode: 10 captures by itself, 5 s apart, once the game textures are found (no file to create) */
+      { static int auto_caps; if (s.pipe_kind == 5 && s.stage == 5 && !g_vg_hold && auto_caps < 10 && t % 5 == 4) {
+          auto_caps++; capture(pid, f, &s); RD();
+          if (auto_caps == 10) notify("LPZ Framegen: 10 captures done - switch back to Balanced"); } }
       if (!access("/data/lpz/gravar", F_OK)) { remove("/data/lpz/gravar"); record(pid, f, &s); RD(); }
       if (t == 20 || (t > 0 && t % 120 == 0)) space_report(f, &s);
       if (g_vg_hold && s.stage == 5 && t % 5 == 0 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {

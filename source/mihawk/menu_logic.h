@@ -48,8 +48,8 @@ static const int FLUXO_PCT[] = {50, 65, 75};
 static const char *const MODO_CFG[] = {"mihawk", "lossless", "qualidade", "vetores", "captura", "hibrido", "guard", "mihawkguard"};
 static const char *const MODO_NAME[] = {"MihawkGen (no Guard)", "Lossless", "Lossless Quality", "Game vectors", "Capture (test)", "Lossless + vectors", "Lossless + Guard", "MihawkGen + Guard"};
 /* ordem no menu (Qualidade e Captura so pelo config) */
-static const int MODO_CICLO[] = {6, 7, 1, 0, 3};
-#define NCICLO 5
+static const int MODO_CICLO[] = {6, 7, 1, 0, 3, 4};
+#define NCICLO 6
 #define NMODO 4   /* o 5o (captura) so pelo config */
 #define NFLUXO 3
 /* PRESETS: o que a maioria precisa escolher. Mudar algo nas avancadas vira "Personalizado". */
@@ -72,8 +72,14 @@ static const int g_has_vg = 1;   /* "Game vectors" compiled in (no Lossless need
 #else
 static const int g_has_vg = 0;
 #endif
-/* modes this build can run: MihawkGen (0), MihawkGen + Guard (7), Game vectors (3) with WITH_VG, all with Lossless */
-static int modo_ok(int m) { return g_has_lsfg || m == 0 || m == 7 || (m == 3 && g_has_vg); }
+#ifdef WITH_CAP
+static const int g_has_cap = 1;  /* "Capture (test)" compiled in (config only: modo=captura) */
+#else
+static const int g_has_cap = 0;
+#endif
+/* modes this build can run: MihawkGen (0), MihawkGen + Guard (7), Game vectors (3) with WITH_VG, Capture (4) with
+ * WITH_CAP, all with Lossless */
+static int modo_ok(int m) { return g_has_lsfg || m == 0 || m == 7 || (m == 3 && g_has_vg) || (m == 4 && g_has_cap); }
 static void preset_apply(int i) { if (PRESETS[i].modo >= 0) { g_set.modo = PRESETS[i].modo; g_set.fila = PRESETS[i].fila; } g_set.preset = i; }
 static int preset_guess(void) {   /* config antigo, sem preset: acha o que bate */
   for (int i = 0; i < PRESET_CUSTOM; i++) if (PRESETS[i].modo == g_set.modo && PRESETS[i].fila == g_set.fila) return i;

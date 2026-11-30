@@ -6,11 +6,16 @@
 /* versao de distribuicao: so o MihawkGen (nenhum shader do Lossless.dll no programa). Os outros tipos ficam vazios,
  * e o menu/config nunca os escolhem. */
 #include "../lsfg/lsfg_types.h"
+static const struct lp_pipe LP50, LP65, LP75, LQ50, LH50, LG50;
 #ifdef WITH_VG   /* "Game vectors": frame gen from the game's own motion vectors and depth only (no network, no Lossless) */
 #include "../lsfg/lsfg_pipe_vgp.h"
-static const struct lp_pipe LP50, LP65, LP75, LQ50, LPCAP, LH50, LG50;
 #else
-static const struct lp_pipe LP50, LP65, LP75, LQ50, LPCAP, VGP, LH50, LG50;
+static const struct lp_pipe VGP;
+#endif
+#ifdef WITH_CAP  /* "Capture (test)": no frame gen; dumps colour, raw motion vectors and depth at the flip for the PC */
+#include "../lsfg/lsfg_pipe_lpcap.h"
+#else
+static const struct lp_pipe LPCAP;
 #endif
 #else
 #include "../lsfg/lsfg_pipe_lp50.h"

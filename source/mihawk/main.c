@@ -54,10 +54,15 @@ static intptr_t sym(pid_t pid, const char *lib, const char *name) {
   uint32_t h = 0; if (kernel_dynlib_handle(pid, lib, &h)) return 0; return kernel_dynlib_dlsym(pid, h, name);
 }
 #define BASE 0x400000
+#ifndef LPZ_VERSION
+#define LPZ_VERSION "dev"   /* build.sh passes the git version */
+#endif
 #define HOOK (BASE + 0x852213b)
 static const uint8_t ORIG[5] = {0xe8, 0xd0, 0x70, 0xa4, 0x00};
 static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
   if (!kernel_proc_copyin(pid, buf, addr, len)) return 0;
+  uint8_t probe;   /* process gone or address not mapped: do not touch its memory map */
+  if (kernel_proc_copyout(pid, addr, &probe, 1)) return -1;
   intptr_t pg = addr & ~0x3fffL; size_t n = ((addr + len + 0x3fff) & ~0x3fffL) - pg;
   int old = kernel_get_vmem_protection(pid, pg, n);
   if (kernel_mprotect(pid, pg, n, PROT_READ | PROT_WRITE | PROT_EXEC)) return -1;
@@ -326,6 +331,12 @@ static void pipe_publish(pid_t pid, struct mh_state *s) {
 static int ext_scan(pid_t pid, FILE *f);
 static uint32_t g_ext_cnt[2];
 static int ext_ready(void) { return g_ext_addr[0] && g_ext_addr[1] && g_ext_cnt[0] >= 30 && g_ext_cnt[1] >= 60; }
+/* the game textures must fit the pipe's own vector/depth buffers: the vg_* shaders index them as y * EW + x, so a larger
+ * texture would write past them. The 60% pipes (LH50, LG50, MG = Balanced) size them for 2304x1296; the rest for 67% */
+static int ext_fits(const struct lp_pipe *p) {
+  int p60 = p == &LH50 || p == &LG50 || p == &MG;
+  return g_ext_w[0] <= (p60 ? 2304u : 2580u) && g_ext_h[0] <= (p60 ? 1296u : 1452u);
+}
 static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   g_va = s->va; g_lp = LP_PIPES[s->pipe_kind - 1];
   g_vg_hold = 0;
@@ -334,7 +345,9 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
     g_vg_hold = 1; fprintf(f, "vetores do jogo: esperando o jogo carregar (vetores %u, profundidade %u referencias)\n", g_ext_cnt[0], g_ext_cnt[1]);
     notify("LPZ Framegen: waiting for the game to load");
   }
-  if (g_lp->need_ext && (!g_ext_addr[0] || !g_ext_addr[1] || g_ext_w[0] > ((g_lp == &LH50 || g_lp == &LG50 || g_lp == &MG) ? 2304u : 2580u) || g_ext_h[0] > ((g_lp == &LH50 || g_lp == &LG50 || g_lp == &MG) ? 1296u : 1452u))) { fprintf(f, "vetores do jogo: texturas fora do previsto\n"); return 0; }
+  /* size limit only for the definitive textures. While the game loads (hold) the provisional ones are never read by the GPU
+   * and can be larger (2304x1312 on the loading screen at 60%, issue #11); the search after loading checks the size again */
+  if (g_lp->need_ext && (!g_ext_addr[0] || !g_ext_addr[1] || (!g_vg_hold && !ext_fits(g_lp)))) { fprintf(f, "vetores do jogo: texturas fora do previsto (%ux%u)\n", g_ext_w[0], g_ext_h[0]); return 0; }
   uint64_t tbl_bytes = 2ULL * LP_NVAR * g_lp->npasses * (uint64_t)g_lp->table_sz;
   uint8_t *code = malloc(g_lp->code_len), *tables = calloc(1, tbl_bytes), *streams = calloc(1, 8 * MH_STREAM_SLOT);
   if (!code || !tables || !streams) { free(code); free(tables); free(streams); return 0; }
@@ -650,7 +663,7 @@ int main(void) {
     notify(g_set.modo == 7 ? "LPZ Framegen: the last mode crashed the game - switched back to Balanced (MihawkGen + Guard)"
                            : "LPZ Framegen: MihawkGen + Guard crashed the game - switched to MihawkGen (no Guard)");
   }
-  pid_t pid = find_game(); fprintf(f, "lpz framegen mihawk modo=%d pid=%d passes=%d kernels=%d total=%#llx\n", MODE, pid, MP_NPASSES, MP_NKERNELS, MP_OFF_TOTAL);
+  pid_t pid = find_game(); fprintf(f, "lpz framegen mihawk " LPZ_VERSION " modo=%d pid=%d passes=%d kernels=%d total=%#llx\n", MODE, pid, MP_NPASSES, MP_NKERNELS, MP_OFF_TOTAL);
   if (pid < 0) { fclose(f); notify("LPZ Framegen: open GTA VI first"); return 1; }
   uint8_t cur[5]; kernel_proc_copyout(pid, HOOK, cur, 5);
   if (memcmp(cur, ORIG, 5)) { fprintf(f, "gancho ocupado\n"); fclose(f); notify("LPZ Framegen: hook already in use"); return 1; }
@@ -676,7 +689,7 @@ int main(void) {
   s.fila_max = g_set.fila; s.fg_on = g_set.fg;
   s.mask_c1 = COMBOS[g_set.c_menu].mask; s.mask_c2 = COMBOS[g_set.c_fg].mask;
   for (int i = 0; i < 2; i++) g_game[i] = kernel_proc_getlong(pid, BASE + 0xE3BEE20 + i * 32);
-  uint32_t gst[10]; kernel_proc_copyout(pid, BASE + 0xE7C7F00, gst, sizeof gst);
+  uint32_t gst[10]; kernel_proc_copyout(pid, MH_CAVE_STATE, gst, sizeof gst);
   g_gen = *(uint64_t *)&gst[2]; s.gen_idx = (int32_t)gst[1];
   fprintf(f, "3o buffer: estado=%u indice=%u va=%#lx; buffers nossos=%u (4o: indice %u, va %#lx)\n", gst[0], gst[1], g_gen,
           gst[9], gst[9] == 2 ? gst[1] + 1 : 0, gst[9] == 2 ? g_gen + 0x2000000 : 0);
@@ -694,6 +707,15 @@ int main(void) {
   if (!s.fn_dmsize || !s.fn_alloc || !s.fn_map || !s.fn_munmap || !s.fn_release || !s.fn_submit || !s.fn_setflip || !s.fn_mmap || !s.fn_wait || !g_game[0] || !g_game[1]) {
     fclose(f); notify("LPZ Framegen: unresolved symbol"); return 1;
   }
+  /* the memory we borrow must be free: zero, or our own routine/state left by an earlier start in this game session.
+   * Another game patch living there would be overwritten and the game would crash (LPZ PR #12) */
+  { static uint8_t was[MH_BLOB_MAX], st[0xF00]; int used = 0;
+    _Static_assert(sizeof BLOB <= MH_BLOB_MAX, "blob too large for the free code area");
+    if (kernel_proc_copyout(pid, MH_BLOB_ADDR, was, sizeof was) || kernel_proc_copyout(pid, MH_STATE_ADDR, st, sizeof st)) { fprintf(f, "falha leitura (area livre)\n"); fclose(f); return 1; }
+    if (memcmp(was, BLOB, 20)) for (size_t j = 0; j < sizeof was; j++) used |= was[j];            /* not our routine */
+    if (*(uint64_t *)st != MH_MAGIC) for (size_t j = 0; j < sizeof st; j++) used |= st[j];       /* not our state */
+    if (used) { fprintf(f, "area de codigo ou estado em uso por outra coisa (outro patch do jogo?)\n"); fclose(f);
+                notify("LPZ Framegen: another game patch uses the same memory - remove it and restart the game"); return 1; } }
   /* monta tudo antes de tocar no jogo */
   if (kernel_proc_copyin(pid, &s, MH_STATE_ADDR, sizeof s)) { fprintf(f, "falha estado\n"); fclose(f); return 1; }
   int rc = write_code(pid, MH_BLOB_ADDR, BLOB, sizeof BLOB);
@@ -714,7 +736,12 @@ int main(void) {
 #define RD() kernel_proc_copyout(pid, MH_STATE_ADDR, &s, sizeof s)
 #define SETI(field, val) do { int32_t _v = (val); kernel_proc_copyin(pid, &_v, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, field), 4); } while (0)
   int i;
-  for (i = 0; i < 50; i++) { usleep(100000); RD(); if (s.stage == 3 || s.stage < 0) break; }
+  int alive = 1;
+  for (i = 0; i < 50; i++) { usleep(100000); alive = !RD(); if (!alive || s.stage == 3 || s.stage < 0) break; }
+  if (!alive) {   /* the game's memory can no longer be read: it crashed or closed. Nothing to uninstall in a dead process */
+    fprintf(f, "jogo sumiu apos %d ms durante a montagem\n", (i + 1) * 100);
+    fclose(f); notify("LPZ Framegen: the game closed while frame generation was starting"); return 1;
+  }
   fprintf(f, "alocacao: stage=%d fmt=%d rc_alloc=%#x rc_map=%#x va=%#lx stg=%#lx\n", s.stage, s.fmt, s.rc_alloc, s.rc_map, s.va, s.stg);
   g_disp_fmt = s.fmt == 24 ? 50u : 56u;
   if (s.fmt == 24) {   /* HDR: o jogo muda os buffers de tela (10 bits, comprimidos) e as texturas internas: nao liga */
@@ -731,6 +758,9 @@ int main(void) {
   if (g_guard_msg != -2) fprintf(f, "protecao: a montagem do tipo %d caiu na sessao anterior; voltando para o modo %d\n", g_guard_msg, g_set.modo);
   guard_set(s.pipe_kind);
   int ok = s.stage == 3 && g_stg ? pipe_upload(pid, f, &s) : 0;
+  /* a start refused with the game still running is not a crash: clear the marker, or the next start would switch this mode
+   * off and say it crashed (issue #11) */
+  if (!ok && !RD()) { remove(MODE_GUARD); g_guard_on = 0; fprintf(f, "protecao: montagem recusada sem queda (nao e crash), marcador apagado\n"); }
   if (ok && MODE == 1) {
     uint32_t mark = 0;
     uint32_t prog = 0, lastprog = 0;
@@ -801,7 +831,7 @@ int main(void) {
       if (t == 20 || (t > 0 && t % 120 == 0)) space_report(f, &s);
       if (g_vg_hold && s.stage == 5 && t % 5 == 0 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {
         uint64_t a0 = g_ext_addr[0], a1 = g_ext_addr[1], a2 = g_ext_addr[2];
-        if (ext_scan(pid, f) && ext_ready() && g_ext_w[0] <= 2580 && g_ext_h[0] <= 1452) {
+        if (ext_scan(pid, f) && ext_ready() && ext_fits(LP_PIPES[s.pipe_kind - 1])) {
           int r = (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2) ? lsfg_rebuild(pid, f, &s) : 1;
           if (r) { g_vg_hold = 0; apply_live(pid); t_vg_on = t; fprintf(f, "t=%d vetores do jogo prontos: frame gen ligada\n", t);
                    notify("LPZ Framegen: ready - frame generation ON"); }
@@ -811,7 +841,7 @@ int main(void) {
       if (!g_vg_hold && t_vg_on >= 0 && (t == t_vg_on + 30 || t == t_vg_on + 120) && s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && LP_PIPES[s.pipe_kind - 1]->need_ext) {
         uint64_t a0 = g_ext_addr[0], a1 = g_ext_addr[1], a2 = g_ext_addr[2];
         fprintf(f, "t=%d nova busca das texturas do jogo\n", t);
-        if (ext_scan(pid, f) && (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2) && g_ext_w[0] <= 2580 && g_ext_h[0] <= 1452) {
+        if (ext_scan(pid, f) && (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2) && ext_fits(g_lp)) {
           int r = lsfg_rebuild(pid, f, &s); fprintf(f, "  texturas mudaram: tabelas e listas refeitas ok=%d\n", r);
         }
         RD();

@@ -8,7 +8,9 @@ Estado (CAVE_STATE): +0 estado (2 = pronto, 3 = HDR: nada feito), +4 indice do 3
 import os, subprocess, tempfile
 B = 0x400000
 CAVE = B + 0x8f6bc00
-STATE = B + 0xE7C7F00
+STATE = B + 0xE7C6F80          # 0x80 bytes just below the frame-gen state page (0xE7C7000). Was 0xE7C7F00, where other game
+                               # patches (ps-patch-system) keep an 8-byte record and overwrote ours (LPZ PR #12). boot3
+                               # checks the 0x80 bytes are zero before using them.
 FMT = B + 0xE7BBA94            # formato dos buffers de tela do jogo: 28 SDR (8 bits), 24 HDR (10 bits)
 REG2, ALLOC, MAP, DMSIZE = B + 0x8f678e0, B + 0x8f669f0, B + 0x8f66a10, B + 0x8f66a00
 HOOK = B + 0x851e0d5
@@ -87,12 +89,13 @@ pop rsi
 pop rdi
 pop rbp
 """
-llvm = r'C:/Program Files/LLVM/bin/'
+CLANG = os.environ.get('CLANG', 'clang')          # LLVM tools (on PATH, or named by CLANG / OBJCOPY)
+OBJCOPY = os.environ.get('OBJCOPY', 'llvm-objcopy')
 tmp = tempfile.mkdtemp()
 s, o, b = (os.path.join(tmp, x) for x in ('c.s', 'c.o', 'c.bin'))
 open(s, 'w').write(src)
-subprocess.check_call([llvm + 'clang.exe', '-target', 'x86_64-unknown-none', '-c', s, '-o', o])
-subprocess.check_call([llvm + 'llvm-objcopy.exe', '-O', 'binary', '--only-section=.text', o, b])
+subprocess.check_call([CLANG, '-target', 'x86_64-unknown-none', '-c', s, '-o', o])
+subprocess.check_call([OBJCOPY, '-O', 'binary', '--only-section=.text', o, b])
 code = open(b, 'rb').read()
 code += b'\xe9' + ((REG2 - (CAVE + len(code) + 5)) & 0xffffffff).to_bytes(4, 'little')   # jmp REG2
 hook = b'\xe8' + ((CAVE - (HOOK + 5)) & 0xffffffff).to_bytes(4, 'little')                 # call CAVE

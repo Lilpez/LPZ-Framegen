@@ -34,6 +34,9 @@ static void notify(const char *msg) {
   sceNotificationSend(0xFE, true, buf);
 }
 #define BASE            0x400000UL
+#ifndef LPZ_VERSION
+#define LPZ_VERSION "dev"   /* build.sh passes the git version */
+#endif
 #define HEAP_IMM        (BASE + 0x3e0fb70)   /* b8 50350000 (Pro) bb 802d0000 (base) */
 #define HEAP_CREATED    (BASE + 0xe3d1f20)   /* qword: paginas do heap, 0 ate ser criado */
 #define HEAP_PAGES_STOCK 0x2d80u             /* 728 MB em paginas de 64 KB */
@@ -61,6 +64,8 @@ static pid_t find_game(void) {
 }
 static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
   if (!kernel_proc_copyin(pid, buf, addr, len)) return 0;
+  uint8_t probe;   /* process gone or address not mapped: do not touch its memory map */
+  if (kernel_proc_copyout(pid, addr, &probe, 1)) return -1;
   intptr_t pg = addr & ~0x3fffL; size_t n = ((addr + len + 0x3fff) & ~0x3fffL) - pg;
   int old = kernel_get_vmem_protection(pid, pg, n);
   if (kernel_mprotect(pid, pg, n, PROT_READ | PROT_WRITE | PROT_EXEC)) return -1;
@@ -79,6 +84,12 @@ static int try_patch(pid_t pid) {
   }
   if (kernel_proc_copyout(pid, HEAP_CREATED, &created, 8)) return 0;
   if (created) { fprintf(g_log, "tarde demais: heap ja criado (%lu paginas)\n", created); return -2; }
+  /* the third-buffer record must be free (zero) before anything is changed: another game patch keeping data there would
+   * be overwritten, and would overwrite ours (LPZ PR #12 found one at the old address 0xE7C7F00) */
+  { uint8_t rec[0x80]; int used = 0;
+    if (kernel_proc_copyout(pid, CAVE_STATE, rec, sizeof rec)) return 0;
+    for (size_t i = 0; i < sizeof rec; i++) used |= rec[i];
+    if (used) { fprintf(g_log, "registro do 3o buffer (%#llx) em uso por outra coisa: nada aplicado\n", (unsigned long long)CAVE_STATE); return -8; } }
   /* memoria para a frame gen: tirada do POOL PRINCIPAL do jogo (streaming, 6236 MB), como o
    * unlocker faz no base_highres; o heap de render fica no tamanho original (resolucao maior). */
   static const uint32_t POOL_RVAS[10] = {0xc7a3e1u, 0xc7a627u, 0x148f3b7u, 0x64a230eu, 0x67a2cf2u,
@@ -180,7 +191,7 @@ int main(void) {
   mkdir("/data/lpz", 0777);
   g_log = fopen("/data/lpz/boot3.txt", "w"); if (!g_log) return 1;
   setvbuf(g_log, NULL, _IONBF, 0);
-  fprintf(g_log, "lpz framegen boot3: esperando o GTA VI abrir\n");
+  fprintf(g_log, "lpz framegen boot3 %s: esperando o GTA VI abrir\n", LPZ_VERSION);
   if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close GTA VI and run again"); return 1; }
 #ifndef WAIT_FOREVER
   notify("LPZ Framegen: ready. Start GTA VI");

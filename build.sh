@@ -13,7 +13,7 @@
 # Optional:
 #   LPZ_VERSION=...   version string shown in the start-up notification and logs (default: git describe)
 #   EXTRA_CFLAGS=...  extra -D flags for the injector (feature flags for test builds)
-#   BOOT3_CFLAGS=...  extra flags for boot3 (e.g. -DWAIT_FOREVER)
+#   BOOT3_CFLAGS=...  flags for boot3 (default -DWAIT_FOREVER; empty = as in the v1.1.1 release)
 #   OUT=dir           output folder (default build/)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,18 +54,22 @@ clang -target x86_64-unknown-none -ffreestanding -fno-pic -fno-pie -mno-red-zone
       -mgeneral-regs-only -fno-jump-tables -O2 -Wall -c blob.c -o "$OUT/blob.o"
 ld.lld -m elf_x86_64 -T blob.ld -o "$OUT/blob.elf" "$OUT/blob.o" 2>/dev/null   # -m: MSYS2's lld defaults to MinGW
 llvm-objcopy -O binary "$OUT/blob.elf" "$OUT/blob.bin"
-llvm-nm "$OUT/blob.elf" | awk '$3=="mh_pad"{print "#define BLOB_PAD_OFF (0x" $1 " - 0x9369800)"}' > blob_off.h
+BLOB_ADDR=$(awk '$2=="MH_BLOB_ADDR"{sub("ULL","",$3);print $3}' state.h); BLOB_MAX=$(awk '$2=="MH_BLOB_MAX"{sub("ULL","",$3);print $3}' state.h)
+grep -qi "\. = $BLOB_ADDR;" blob.ld || { echo "blob.ld does not link at MH_BLOB_ADDR ($BLOB_ADDR)"; exit 1; }
+llvm-nm "$OUT/blob.elf" | awk -v a="$BLOB_ADDR" '$3=="mh_pad"{print "#define BLOB_PAD_OFF (0x" $1 " - " tolower(a) ")"}' > blob_off.h
 grep -q BLOB_PAD_OFF blob_off.h
-"$PY" -I -B -c "import sys;b=open(sys.argv[1],'rb').read();assert len(b)<0x2800,len(b);open('blob_bin.h','w',newline='\n').write('static const unsigned char BLOB[%d] = {%s};\n'%(len(b),','.join(str(x) for x in b)))" "$OUT/blob.bin"
+"$PY" -I -B -c "import sys;b=open(sys.argv[1],'rb').read();assert len(b)<=int(sys.argv[2],16),(len(b),sys.argv[2]);open('blob_bin.h','w',newline='\n').write('static const unsigned char BLOB[%d] = {%s};\n'%(len(b),','.join(str(x) for x in b)))" "$OUT/blob.bin" "$BLOB_MAX"
 
 # 4. injector (release: AUTO, MODE 2, no Lossless code)
 "${PS5CC[@]}" -DMODE=2 -DAUTO -DNO_LSFG -DLPZ_VERSION="\"$LPZ_VERSION\"" $EXTRA_CFLAGS \
     -o "$OUT/lpz_mihawk.elf" main.c weights.c "${PS5LIBS[@]}"
 
-# 5. boot3. The v1.1.1 release elf was built WITHOUT -DWAIT_FOREVER (10-minute wait for the game, "ready" notification);
-#    BOOT3_CFLAGS=-DWAIT_FOREVER gives the variant the launcher's comments describe.
+# 5. boot3, waiting for the game forever (what the launcher expects). The v1.1.1 release elf was built WITHOUT
+#    -DWAIT_FOREVER: boot3 gave up after 10 minutes, and a game started later got no third buffer that session.
+#    BOOT3_CFLAGS= (empty) reproduces the release.
 cd "$ROOT/source/boot3"
-"${PS5CC[@]}" ${BOOT3_CFLAGS:-} -o "$OUT/lpz_boot3.elf" main.c "${PS5LIBS[@]}"
+CLANG=clang OBJCOPY=llvm-objcopy "$PY" -I -B mkcave3.py > /dev/null      # third-buffer routine -> cave.h
+"${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" ${BOOT3_CFLAGS--DWAIT_FOREVER} -o "$OUT/lpz_boot3.elf" main.c "${PS5LIBS[@]}"
 
 # 6. launcher, embedding the two payloads -> the single release elf
 cd "$ROOT/source/auto"

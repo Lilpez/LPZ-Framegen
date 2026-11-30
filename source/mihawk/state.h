@@ -2,7 +2,10 @@
 #pragma once
 #include <stdint.h>
 #define MH_STATE_ADDR 0xEBC7000ULL
-#define MH_BLOB_ADDR  0x9369800ULL
+#define MH_BLOB_ADDR  0x936A600ULL        /* free bytes at the end of the game's code, up to the third-buffer routine at 0x936BC00.
+                                            * Was 0x9369800, but other game patches put code at 0x936A400..0x936A5FA (LPZ PR #12) */
+#define MH_BLOB_MAX   0x1600ULL
+#define MH_CAVE_STATE (0x400000ULL + 0xE7C6F80)   /* boot3's third-buffer record (mkcave3.py STATE); was 0xE7C7F00 */
 #define MH_MAGIC      0x38304C4F4E454D4DULL /* "MMENOL08" */
 #define MH_FMT_ADDR   (0x400000ULL + 0xE7BBA94)
 #define MH_OFF_STREAM 0x70000ULL            /* igual a MP_OFF_STREAM do pipe.h */

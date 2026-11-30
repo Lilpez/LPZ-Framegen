@@ -37,6 +37,9 @@ static intptr_t sym(pid_t pid, const char *lib, const char *name) {
   uint32_t h = 0; if (kernel_dynlib_handle(pid, lib, &h)) return 0; return kernel_dynlib_dlsym(pid, h, name);
 }
 #define BASE 0x400000
+#ifndef LPZ_VERSION
+#define LPZ_VERSION "dev"   /* build.sh passes the git version */
+#endif
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -60,7 +63,7 @@ static int launch(const unsigned char *p, const unsigned char *end) {
 }
 /* estado da rotina do 3o buffer (boot3): 2 = pronto, 3 = jogo em HDR (nada acrescentado; frame gen nao roda em HDR ainda) */
 static uint32_t third_buffer_state(pid_t pid) {
-  uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C7F00, &st, 4); return st;
+  uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C6F80, &st, 4); return st;
 }
 /* o desbloqueador (gtavi-unlockfps: FPS 30, resolucao, sombras, volumetricos, motion blur, correcoes) ja roda? */
 static int unlocker_running(void) {
@@ -74,11 +77,11 @@ static int unlocker_running(void) {
 int main(void) {
   mkdir("/data/lpz", 0777);
   g_log = fopen("/data/lpz/auto.txt", "w");
-  logf2("lpz framegen auto: residente");
+  logf2("lpz framegen auto " LPZ_VERSION ": residente");
   /* o que a frame gen precisa do GTA VI FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
    * ele pode destravar o FPS (o padrao dele e fps=60) e brigar com as mesmas correcoes: avisa. */
   if (unlocker_running()) { logf2("aviso: GTA VI FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ Framegen: GTA VI FPS Unlocker is not needed - remove it from autoload"); }
-  notify("LPZ Framegen: automatic frame generation active");
+  notify("LPZ Framegen " LPZ_VERSION ": automatic frame generation active");
   for (int ciclo = 1; ; ciclo++) {
     char line[160];
     /* 1. sem jogo: dispara o boot3 (ele espera o jogo para sempre) */

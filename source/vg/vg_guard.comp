@@ -266,20 +266,20 @@ void main() {
 		/* VECTORS FIRST (ported from the LPZ PR's vg_guard_vf onto the v1.2 Guard; mh is the v1.2 source search above).
 		 * Where the vector is consistent its sample is the frame; elsewhere the colour boxes decide, as the published Guard */
 		vec3 cs = samp4k(curt, co), ps = samp4k(prevt, po);
-		vec3 c0 = texelFetch(curt, o, 0).rgb, p0 = texelFetch(prevt, o, 0).rgb;
-		vec3 G = imageLoad(outi, o).rgb;
 		float tolV = 0.03 + 0.08 * maxc(max(cs, ps));
 		/* the v1.2 source search (3 steps from this pixel's own vector) does not settle near the edge of something moving
 		 * across the screen (a road sign while turning: torn in two on the bench). Where its vector does not check out, the
 		 * search starts again from the vectors on rings of 8, 24 and 56 render px around (a sign moves far between frames); a start that SETTLES (the vector at the source point is the
 		 * one that leads there) and makes both real frames agree replaces it. Settling is required: a vector that merely
 		 * matches colours by chance (inside the text of a prompt) is not the motion of anything there */
-		if (!(c_ok && p_ok && maxc(abs(cs - ps)) < tolV)) {
+		vec3 Gs = imageLoad(outi, o).rgb;   // the generator's pixel: if it already matches one of the two samples, nothing to repair
+		if ((mk & 4u) != 0u && !(c_ok && p_ok && maxc(abs(cs - ps)) < tolV) && maxc(abs(Gs - cs)) > 0.08 && maxc(abs(Gs - ps)) > 0.08) {   // only where motion differs nearby (mask) and the generator made something else
 			ivec2 lmx = ivec2(RW - 1, RH - 1); float eb = 1e9; vec2 mbest = mh; float dbest = dh;
 			for (int j = 0; j < 24; j++) {
 				float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.2618, rad = j < 8 ? 8.0 : j < 16 ? 24.0 : 56.0;
 				ivec2 q0 = clamp(ri + ivec2(round(vec2(cos(an), sin(an)) * rad)), ivec2(0), lmx);
 				vec2 m = texelFetch(mvt, q0, 0).xy * k; ivec2 sq = q0;
+				if (length(m - mh) < 1.0) continue;   // same motion as the pixel's own: nothing new to try
 				for (int it = 0; it < 4; it++) { sq = clamp(ivec2(round(r - m * (1.0 - T))), ivec2(0), lmx); m = texelFetch(mvt, sq, 0).xy * k; }
 				if (length(r - m * (1.0 - T) - vec2(sq)) > 1.0 || length(m - mh) < 1.0) continue;
 				vec2 cof = (r - m * (1.0 - T) + 0.5) / s - 0.5, pof = (r + m * T + 0.5) / s - 0.5;
@@ -300,6 +300,7 @@ void main() {
 			}
 		}
 		bool consistent = c_ok && p_ok && maxc(abs(cs - ps)) < tolV;
+		vec3 c0 = texelFetch(curt, o, 0).rgb, p0 = texelFetch(prevt, o, 0).rgb;   // (loaded after the search: fewer registers live in it)
 		/* never on an outline: within 2 render pixels of a depth edge the vector texture (render size, coarser than 4K) mixes
 		 * the character's motion and the background's; an edge pixel moved by the wrong one leaves an echo of the outline */
 		const ivec2 EDGE[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
@@ -339,17 +340,22 @@ void main() {
 		bool inC = false, inP = false, inS = false;
 		const float TOL = 0.045;
 		if (!consistent) {
-			vec3 cmn = vec3(1.0), cmx = vec3(0.0), pmn = vec3(1.0), pmx = vec3(0.0), smn = vec3(1.0), smx = vec3(0.0), tmn = vec3(1.0), tmx = vec3(0.0);
+			vec3 G = imageLoad(outi, o).rgb;
+			vec3 cmn = vec3(1.0), cmx = vec3(0.0), pmn = vec3(1.0), pmx = vec3(0.0);
 			for (int j = 0; j < 9; j++) {
 				vec2 off = vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5;
 				vec3 a = samp4k(curt, co + off), b = samp4k(prevt, po + off);
 				cmn = min(cmn, a); cmx = max(cmx, a); pmn = min(pmn, b); pmx = max(pmx, b);
-				a = samp4k(curt, vec2(o) + off); b = samp4k(prevt, vec2(o) + off);
-				smn = min(smn, a); smx = max(smx, a); tmn = min(tmn, b); tmx = max(tmx, b);
 			}
 			inC = all(greaterThanEqual(G, cmn - TOL)) && all(lessThanEqual(G, cmx + TOL));
 			inP = all(greaterThanEqual(G, pmn - TOL)) && all(lessThanEqual(G, pmx + TOL));
-			inS = all(greaterThanEqual(G, smn - TOL)) && all(lessThanEqual(G, smx + TOL)) && all(greaterThanEqual(G, tmn - TOL)) && all(lessThanEqual(G, tmx + TOL));
+			cmn = vec3(1.0); cmx = vec3(0.0); pmn = vec3(1.0); pmx = vec3(0.0);   // same registers: the same spot in both frames
+			for (int j = 0; j < 9; j++) {
+				vec2 off = vec2(o) + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5;
+				vec3 a = samp4k(curt, off), b = samp4k(prevt, off);
+				cmn = min(cmn, a); cmx = max(cmx, a); pmn = min(pmn, b); pmx = max(pmx, b);
+			}
+			inS = all(greaterThanEqual(G, cmn - TOL)) && all(lessThanEqual(G, cmx + TOL)) && all(greaterThanEqual(G, pmn - TOL)) && all(lessThanEqual(G, pmx + TOL));
 		}
 		bool judge = c_ok || p_ok;
 		/* hair (its depth dithers between neighbours and it has no vectors of its own): moved with the head, sharp, from the frame
@@ -362,8 +368,7 @@ void main() {
 		}
 		bool hair = judge && hflips >= 3;
 		bool bad = consistent || hair || (c_ok != p_ok) || (judge && !((c_ok && inC) || (p_ok && inP) || inS));
-		vec3 res = G;
-		if (bad) res = c_ok ? cs : ps;
+		vec3 res = bad ? (c_ok ? cs : ps) : imageLoad(outi, o).rgb;
 		if (carried) res = carriedc;
 		else if (overlay) res = cs;
 		else if (locked) res = (c0 + p0) * 0.5;

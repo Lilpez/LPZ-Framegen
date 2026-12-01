@@ -107,6 +107,27 @@ void main() {
 	float contrast = maxc(abs(cs - c0));
 	float steady = max(maxc(abs(c0 - p0)), max(maxc(abs(cs - samp4k(prevt, co))), maxc(abs(ps - samp4k(curt, po)))));
 	bool locked = contrast > 0.06 && steady < 0.35 * contrast && length(mh) > 3.0;
+	/* carried by something closer (a car's or the character's shadow): when the pixel's own vector fails the consistency
+	 * test, the motion of the nearest closer object around it (rings 16 and 48 render px) is tried; if the point then looks
+	 * the same in both real frames, that is how it moves (a shadow moves with the car above it, not with the road under it;
+	 * console p19, turning car). A floor line passes with its own vector and never gets here */
+	bool carried = false; vec3 carriedc = vec3(0.0);
+	if (!consistent && !locked && c_ok) {
+		float dbest = dh * 1.2 + 1e-6; vec2 mf = vec2(0.0); bool found = false;
+		for (int j = 0; j < 16; j++) {
+			float an = float(j & 7) * 0.7854, rad = j < 8 ? 16.0 : 48.0;
+			ivec2 q = clamp(ivec2(round(r + vec2(cos(an), sin(an)) * rad)), ivec2(0), ivec2(RW - 1, RH - 1));
+			float dq = texelFetch(dpt, q, 0).x;
+			if (dq > dbest) { dbest = dq; mf = texelFetch(mvt, q, 0).xy * k; found = true; }
+		}
+		if (found && length(mf - mh) > 2.0) {
+			vec2 crf = r - mf * (1.0 - T), prf = r + mf * T;
+			vec2 cof = (crf + 0.5) / s - 0.5, pof = (prf + 0.5) / s - 0.5;
+			bool inside = all(greaterThanEqual(cof, vec2(1.0))) && all(lessThan(cof, OS - 2.0)) && all(greaterThanEqual(pof, vec2(1.0))) && all(lessThan(pof, OS - 2.0));
+			vec3 csf = samp4k(curt, cof), psf = samp4k(prevt, pof);
+			if (inside && maxc(abs(csf - psf)) < 0.03 + 0.08 * maxc(max(csf, psf))) { carried = true; carriedc = (csf + psf) * 0.5; }
+		}
+	}
 	if (locked) consistent = false;
 #define VF_SKIP && !consistent
 #else
@@ -169,7 +190,8 @@ void main() {
 #endif
 	}
 #ifdef VECTORS_FIRST
-	if (locked) res = (c0 + p0) * 0.5;
+	if (carried) res = carriedc;
+	else if (locked) res = (c0 + p0) * 0.5;
 	/* one of the two samples is off the screen (the road arriving from the bottom edge under a followed car): the vector there
 	 * is the road's and leads onto the car and its shadow, which sit still on screen - if both real frames agree at this spot,
 	 * that is the frame (the ghost bumper and the streaks along the bottom edge; p16 capture) */

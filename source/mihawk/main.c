@@ -655,6 +655,10 @@ static int pipe_switch(pid_t pid, FILE *f, struct mh_state *s, uint32_t kind) {
 }
 int main(void) {
   mkdir("/data/lpz", 0777); mkdir("/data/lpz/mh", 0777);
+  /* another LPZ already hooked this game (a second launcher still alive): leave everything as it is - its log, the crash
+   * marker and the settings belong to the running one (p16+p17: the duplicate read the marker as a crash) */
+  { pid_t gp = find_game(); uint8_t hk[5];
+    if (gp > 0 && !kernel_proc_copyout(gp, HOOK, hk, 5) && memcmp(hk, ORIG, 5)) { notify("LPZ Framegen: already running - restart the console fully to load another version"); return 1; } }
   FILE *f = fopen("/data/lpz/mihawk.txt", "w"); if (!f) return 1;
   setvbuf(f, NULL, _IONBF, 0);
   settings_load();

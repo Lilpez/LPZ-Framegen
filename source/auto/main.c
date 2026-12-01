@@ -15,6 +15,8 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <signal.h>
+#include <time.h>
+#include <sys/time.h>
 #include <ps5/kernel.h>
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
@@ -74,27 +76,26 @@ static int unlocker_running(void) {
     if (strstr(ki->ki_comm, "gtavi_fps") || strstr(ki->ki_comm, "unlockfps")) { found = 1; break; } }
   free(buf); return found;
 }
-/* one LPZ at a time: a second launcher (loaded again without restarting the console) would run its own boot3 and injector
- * on the same game - they race and write over each other's logs (p13 + p14, 2026-11-30). /data/lpz/auto.pid holds the
- * running launcher's pid and the console's boot time; a pid from an earlier boot is stale and ignored */
-static int proc_comm(pid_t pid, char *out, size_t n) {
-  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid}; struct kinfo_proc ki; size_t sz = sizeof ki;
-  if (sysctl(mib, 4, &ki, &sz, NULL, 0) || sz < sizeof ki) return -1;
-  snprintf(out, n, "%s", ki.ki_comm); return 0;
-}
+/* one LPZ at a time: a second launcher (loaded again without a full restart; rest mode keeps payloads alive) would run its
+ * own boot3 and injector on the same game - they race, one fakes a crash for the other (p13+p14, p16+p17). The running
+ * launcher stamps /data/lpz/auto.pid with its pid, the boot time and the time, every few seconds; a fresh stamp from this
+ * boot means one is running. (A process-name check did not work on the console.) */
 static long boot_time(void) {
   int mib[2] = {CTL_KERN, KERN_BOOTTIME}; struct timeval tv; size_t sz = sizeof tv;
   return sysctl(mib, 2, &tv, &sz, NULL, 0) ? 0 : (long)tv.tv_sec;
 }
-static int another_launcher(void) {
-  FILE *pf = fopen("/data/lpz/auto.pid", "r"); int op = 0; long ob = 0;
-  if (pf) { if (fscanf(pf, "%d %ld", &op, &ob) != 2) op = 0; fclose(pf); }
-  char me[32] = "", other[32] = "";
-  if (op > 0 && op != getpid() && ob && ob == boot_time() && !kill(op, 0) && !proc_comm(getpid(), me, sizeof me) &&
-      !proc_comm(op, other, sizeof other) && !strcmp(me, other)) return 1;
-  pf = fopen("/data/lpz/auto.pid", "w"); if (pf) { fprintf(pf, "%d %ld\n", getpid(), boot_time()); fclose(pf); }
-  return 0;
+static void heartbeat(void) {   /* at most every 5 s: a 40-byte file */
+  static long last; long now = (long)time(NULL); if (last && now - last < 5) return; last = now;
+  FILE *pf = fopen("/data/lpz/auto.pid", "w"); if (pf) { fprintf(pf, "%d %ld %ld\n", getpid(), boot_time(), (long)time(NULL)); fclose(pf); }
 }
+static int another_launcher(void) {
+  FILE *pf = fopen("/data/lpz/auto.pid", "r"); int op = 0; long ob = 0, ot = 0;
+  if (pf) { if (fscanf(pf, "%d %ld %ld", &op, &ob, &ot) != 3) op = 0; fclose(pf); }
+  long now = (long)time(NULL);
+  if (op > 0 && op != getpid() && ob && ob == boot_time() && now - ot >= 0 && now - ot < 15) return 1;
+  heartbeat(); return 0;
+}
+static void nap(unsigned s) { while (s) { heartbeat(); unsigned k = s < 2 ? s : 2; sleep(k); s -= k; } }
 int main(void) {
   mkdir("/data/lpz", 0777);
   if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
@@ -107,13 +108,13 @@ int main(void) {
   for (int ciclo = 1; ; ciclo++) {
     char line[160];
     /* 1. sem jogo: dispara o boot3 (ele espera o jogo para sempre) */
-    while (find_game() > 0) sleep(2);              /* (se ligou com o jogo aberto, espera ele fechar) */
+    while (find_game() > 0) nap(2);              /* (se ligou com o jogo aberto, espera ele fechar) */
     int r = launch(elf_boot3, elf_boot3_end);
     snprintf(line, sizeof line, "ciclo %d: boot3 disparado rc=%d", ciclo, r); logf2(line);
-    if (r) { sleep(10); continue; }
+    if (r) { nap(10); continue; }
     /* 2. espera o jogo abrir e o 3o buffer ser registrado */
     pid_t pid = -1;
-    for (;;) { pid = find_game(); if (pid > 0) break; sleep(1); }
+    for (;;) { pid = find_game(); if (pid > 0) break; nap(1); }
     int ok = 0;
     /* rede de seguranca: o boot3 congela o jogo (SIGSTOP) para aplicar as correcoes; se ele cair no meio, o jogo
      * ficaria parado para sempre. Nos primeiros 30 s, manda SIGCONT a cada segundo (sem efeito se ja esta rodando). */
@@ -123,13 +124,13 @@ int main(void) {
       uint32_t st = third_buffer_state(pid);
       if (st == 2) { ok = 1; break; }
       if (st == 3) { hdr = 1; break; }
-      sleep(1);
+      nap(1);
     }
     snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d hdr=%d", ciclo, pid, ok, hdr); logf2(line);
     if (hdr) {
       notify("LPZ Framegen: HDR is not supported yet - turn off HDR in PS5 settings");
     } else if (ok) {
-      sleep(8);                                     /* deixa a abertura assentar */
+      nap(8);                                     /* deixa a abertura assentar */
       if (find_game() == pid) {
         r = launch(elf_mihawk, elf_mihawk_end);
         snprintf(line, sizeof line, "ciclo %d: frame gen disparada rc=%d", ciclo, r); logf2(line);
@@ -138,9 +139,9 @@ int main(void) {
       notify("LPZ Framegen: third buffer missing, frame generation not started");
     }
     /* 3. espera o jogo fechar */
-    while (find_game() == pid) sleep(2);
+    while (find_game() == pid) nap(2);
     snprintf(line, sizeof line, "ciclo %d: jogo fechou", ciclo); logf2(line);
-    sleep(2);
+    nap(2);
   }
   return 0;
 }

@@ -115,12 +115,13 @@ static int cfg_int(const char *l, const char *key, int *out) {
   *out = atoi(l + n + 1); return 1;
 }
 static void settings_load(void) {
-  FILE *c = fopen(CFG_PATH, "r"); int have_preset = 0, have_blur = 0;
+  FILE *c = fopen(CFG_PATH, "r"); int have_preset = 0, have_blur = 0, have_fx = 0, old_mgv = 0;
   if (c) {
     char l[128]; int v;
     while (fgets(l, sizeof l, c)) {
       if (cfg_int(l, "frame_gen", &v)) g_set.fg = v != 0;
-      if (!strncmp(l, "modo=", 5)) g_set.modo = !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
+      if (!strncmp(l, "modo=mgvetores", 14)) old_mgv = 1;   /* PR test builds before v1.2: "vectors first" was its own mode; now the Sharp preset */
+      if (!strncmp(l, "modo=", 5)) g_set.modo = old_mgv ? 7 : !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
       if (cfg_int(l, "fluxo", &v) && v >= 0 && v < NFLUXO) g_set.fluxo = v;
       if (cfg_int(l, "res_pct", &v)) { int best = 0; for (int i = 0; i < NRES; i++) if (abs(RES_VAL[i] - v) < abs(RES_VAL[best] - v)) best = i; g_set.res = best; }
       if (cfg_int(l, "lista_ib", &v)) g_ib = v != 0;
@@ -135,7 +136,7 @@ static void settings_load(void) {
       if (cfg_int(l, "fps_na_tela", &v)) g_set.fps = v != 0;
       if (cfg_int(l, "atalho_menu", &v) && v >= 0 && v < NCOMBOS) g_set.c_menu = v;
       if (cfg_int(l, "atalho_fg", &v) && v >= 0 && v < NCOMBOS) g_set.c_fg = v;
-      if (cfg_int(l, "guard_fx", &v) && v >= 0 && v < 128) g_set.fx = v;
+      if (cfg_int(l, "guard_fx", &v) && v >= 0 && v < 128) { g_set.fx = v; have_fx = 1; }
       if (cfg_int(l, "motion_blur", &v) && v >= 0 && v < 4) { g_set.blur = v; have_blur = 1; }
       if (cfg_int(l, "preset_v3", &v) && v >= 0 && v < NPRESET) { g_set.preset = v; have_preset = 1; }   /* (a chave antiga "preset" tinha outra numeracao: ignorada) */
     }
@@ -145,6 +146,7 @@ static void settings_load(void) {
 #ifdef NO_LSFG
   if (g_set.modo != 0 && g_set.modo != 7 && !(g_set.modo == 6 && g_has_lsfg) && !(g_set.modo == 4 && g_has_cap)) g_set.modo = 7;
 #endif
+  if (old_mgv && !have_fx && !have_preset) { g_set.preset = 3; have_preset = 1; }   /* the Sharp preset (fx 67) */
   if (!have_preset) g_set.preset = preset_guess();
   if (g_set.preset != PRESET_CUSTOM) { int bl = g_set.blur, hb = have_blur; preset_apply(g_set.preset); if (hb) g_set.blur = bl; }
   g_vig_boot = g_no_vig; g_hdr_boot = g_hdr_opt; g_res_boot = g_set.res; g_gfx_boot = g_set.gfx; g_modo_saved = g_set.modo; g_fluxo_saved = g_set.fluxo;

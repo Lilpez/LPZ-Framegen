@@ -190,10 +190,13 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
          * mode switch. 60 Hz is set again when the limiter had to hold 4 frames in a row back for a quarter of a game frame
          * or more (at 30 Hz it holds every frame ~21 ms; a normal run waits 0-0.5 ms with an occasional longer wait), and
          * every 300 frames anyway */
-        s->held_run = held >= 8000 ? s->held_run + 1 : 0;
-        if (s->fn_fliprate && (s->rate_mode != want || s->held_run >= 4 || ++s->rate_tick >= 300)) {
+        /* (console p22: a GPU-heavy scene also makes the limiter wait 10-16 ms, and 4 frames at 8 ms fired ~100 times in 90 s.
+         * At 30 Hz every frame waits ~21 ms: now 8 frames in a row of 15 ms or more, and at most once per 60 frames) */
+        s->held_run = held >= 15000 ? s->held_run + 1 : 0;
+        ++s->rate_tick;
+        if (s->fn_fliprate && (s->rate_mode != want || (s->held_run >= 8 && s->rate_tick >= 60) || s->rate_tick >= 300)) {
           s->rc_rate = ((fn_rate_t)s->fn_fliprate)(handle, want == 1 ? 0 : 1);
-          if (s->rate_mode == want && s->held_run >= 4) { s->rate_fix++; s->held_run = 0; }
+          if (s->rate_mode == want && s->held_run >= 8) { s->rate_fix++; s->held_run = 0; }
           s->rate_mode = want; s->rate_set++; s->rate_tick = 0;
         }
         int dup = 1;

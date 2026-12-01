@@ -226,6 +226,29 @@ void main() {
 		}
 		if (!near) return;                                      // longe de bordas: o pixel do Lossless fica como esta
 	}
+	if (VF) {
+		/* VECTORS FIRST, quick answer first (console p22: running the whole check on every pixel cost ~4 ms): the pixel's own
+		 * vector. If its two samples agree and no depth edge is within 2 render px, they are the frame - no source search.
+		 * Only the rest (edges, things moving on their own, foliage) goes through the full check below */
+		vec2 mf0 = texelFetch(mvt, ri, 0).xy * k;
+		vec2 cf = (r - mf0 * (1.0 - T) + 0.5) / s - 0.5, pf = (r + mf0 * T + 0.5) / s - 0.5;
+		if (all(greaterThanEqual(cf, vec2(1.0))) && all(lessThan(cf, OS - 2.0)) && all(greaterThanEqual(pf, vec2(1.0))) && all(lessThan(pf, OS - 2.0))
+		    && hudat(cf) < 0.02 && hudat(pf) < 0.02) {
+			vec3 a = samp4k(curt, cf), b = samp4k(prevt, pf);
+			if (maxc(abs(a - b)) < 0.03 + 0.08 * maxc(max(a, b))) {
+				float d0 = texelFetch(dpt, ri, 0).x; bool edge = false;
+				for (int j = 0; j < 8 && !edge; j++) {
+					ivec2 q = clamp(ri + ivec2(j < 4 ? (j == 0 ? 1 : j == 1 ? -1 : 0) : (j == 4 ? 2 : j == 5 ? -2 : 0), j < 4 ? (j == 2 ? 1 : j == 3 ? -1 : 0) : (j == 6 ? 2 : j == 7 ? -2 : 0)), ivec2(0), ivec2(RW - 1, RH - 1));
+					float dq = texelFetch(dpt, q, 0).x;
+					edge = dq > d0 * 1.25 + 1e-6 || d0 > dq * 1.25 + 1e-6;
+				}
+				// in the previous frame the point must not have been behind something (its depth there is not much closer)
+				if (!edge && texelFetch(pdt, clamp(ivec2(round(r + mf0 * T)), ivec2(0), ivec2(RW - 1, RH - 1)), 0).x <= d0 * 1.15 + 1e-5) {
+					imageStore(outi, o, vec4((a + b) * 0.5, 1.0)); return;
+				}
+			}
+		}
+	}
 	// de que ponto do quadro atual vem este pixel (sem os passes de projecao): ponto fixo sp = r - v(sp) * (1 - T)
 	vec2 mh = vec2(0.0); float dh = 0.0;
 	{
@@ -269,18 +292,18 @@ void main() {
 		float tolV = 0.03 + 0.08 * maxc(max(cs, ps));
 		/* the v1.2 source search (3 steps from this pixel's own vector) does not settle near the edge of something moving
 		 * across the screen (a road sign while turning: torn in two on the bench). Where its vector does not check out, the
-		 * search starts again from the vectors on rings of 8, 24 and 56 render px around (a sign moves far between frames); a start that SETTLES (the vector at the source point is the
+		 * search starts again from 6 vectors on each of two rings, 24 and 56 render px around (a sign moves far between frames); a start that SETTLES (the vector at the source point is the
 		 * one that leads there) and makes both real frames agree replaces it. Settling is required: a vector that merely
 		 * matches colours by chance (inside the text of a prompt) is not the motion of anything there */
 		vec3 Gs = imageLoad(outi, o).rgb;   // the generator's pixel: if it already matches one of the two samples, nothing to repair
 		if ((mk & 4u) != 0u && !(c_ok && p_ok && maxc(abs(cs - ps)) < tolV) && maxc(abs(Gs - cs)) > 0.08 && maxc(abs(Gs - ps)) > 0.08) {   // only where motion differs nearby (mask) and the generator made something else
 			ivec2 lmx = ivec2(RW - 1, RH - 1); float eb = 1e9; vec2 mbest = mh; float dbest = dh;
-			for (int j = 0; j < 24; j++) {
-				float an = float(j & 7) * 0.7854 + float(j >> 3) * 0.2618, rad = j < 8 ? 8.0 : j < 16 ? 24.0 : 56.0;
+			for (int j = 0; j < 12; j++) {
+				float an = float(j % 6) * 1.0472 + float(j / 6) * 0.5236, rad = j < 6 ? 24.0 : 56.0;
 				ivec2 q0 = clamp(ri + ivec2(round(vec2(cos(an), sin(an)) * rad)), ivec2(0), lmx);
 				vec2 m = texelFetch(mvt, q0, 0).xy * k; ivec2 sq = q0;
 				if (length(m - mh) < 1.0) continue;   // same motion as the pixel's own: nothing new to try
-				for (int it = 0; it < 4; it++) { sq = clamp(ivec2(round(r - m * (1.0 - T))), ivec2(0), lmx); m = texelFetch(mvt, sq, 0).xy * k; }
+				for (int it = 0; it < 3; it++) { sq = clamp(ivec2(round(r - m * (1.0 - T))), ivec2(0), lmx); m = texelFetch(mvt, sq, 0).xy * k; }
 				if (length(r - m * (1.0 - T) - vec2(sq)) > 1.0 || length(m - mh) < 1.0) continue;
 				vec2 cof = (r - m * (1.0 - T) + 0.5) / s - 0.5, pof = (r + m * T + 0.5) / s - 0.5;
 				if (any(lessThan(cof, vec2(1.0))) || any(greaterThanEqual(cof, OS - 2.0)) || any(lessThan(pof, vec2(1.0))) || any(greaterThanEqual(pof, OS - 2.0))) continue;

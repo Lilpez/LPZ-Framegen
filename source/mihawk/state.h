@@ -32,7 +32,8 @@ struct mh_state {
   uint32_t copy_seq, copy_done;
   int32_t gen_idx, wait_rc;              /* indice do 3o buffer de tela */
   uint64_t fn_wait, skip_wait;           /* sceAgcDriverWaitUntilSafeForRendering */
-  uint64_t fn_fliprate; int32_t rate_set, rc_rate, rc_rate_back, pad5;   /* sceVideoOutSetFlipRate */
+  uint64_t fn_fliprate; int32_t rate_set, rc_rate, rc_rate_back, rate_tick;   /* sceVideoOutSetFlipRate; rate_set counts the calls */
+  int32_t rate_fix, held_run;            /* 60 Hz set again after the game went back to 30 Hz; frames held back in a row */
   /* contador de FPS na tela */
   uint32_t ov_on, ov_real10, ov_tela10, pad6;
   uint32_t slot_ov[8][3];                /* [slot][overlay j]: posicao (palavras) dos 3 parametros */

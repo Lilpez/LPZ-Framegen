@@ -258,7 +258,7 @@ static void pace_report(FILE *f, struct mh_state *s) {
   k = snprintf(ln, sizeof ln, "limitador fila_max=%d: espera_us,pend_depois,gcq:", s->fila_max);
   for (uint32_t j = 1; j < n; j++) { uint32_t b = (i0 + j) & 31; k += snprintf(ln + k, sizeof ln - k, " %u,%u,%u", s->ring[b].wait_us, s->ring[b].pend_after, s->ring[b].gcq); }
   fprintf(f, "%s\n", ln);
-  fprintf(f, "limitador: esperas=%lu media_us=%lu estouros=%lu\n", s->lat_waits, s->lat_waits ? s->lat_wait_us / s->lat_waits : 0, s->lat_timeouts);
+  fprintf(f, "limitador: esperas=%lu media_us=%lu estouros=%lu  60Hz de novo=%d (chamadas %d)\n", s->lat_waits, s->lat_waits ? s->lat_wait_us / s->lat_waits : 0, s->lat_timeouts, s->rate_fix, s->rate_set);
   k = snprintf(ln, sizeof ln, "ms entre trocas exibidas:");
   for (uint32_t j = 1; j < n; j++) {
     uint32_t a = (i0 + j - 1) & 31, b = (i0 + j) & 31;
@@ -936,7 +936,7 @@ int main(void) {
   if (pad_rc == 0) { int r2 = write_code(pid, MH_PAD_GOT, &pad_orig, 8); fprintf(f, "controle devolvido rc=%d\n", r2); }
   SETI(req_stop, 1);
   for (i = 0; i < 50; i++) { usleep(100000); RD(); if (s.stage == 9 || s.stage == -1 || s.stage == -2 || s.stage == -4) break; }
-  fprintf(f, "taxa de troca: 60Hz rc=%#x  volta 30Hz rc=%#x\n", s.rc_rate, s.rc_rate_back);
+  fprintf(f, "taxa de troca: 60Hz rc=%#x  volta 30Hz rc=%#x  chamadas=%d  60Hz de novo (o jogo tinha voltado a 30 Hz)=%d\n", s.rc_rate, s.rc_rate_back, s.rate_set, s.rate_fix);
   fprintf(f, "parada: stage=%d munmap=%#x release=%#x gerados=%lu\n", s.stage, s.rc_munmap, s.rc_release, s.gen_frames);
   int urc = write_code(pid, HOOK, ORIG, 5);
   kernel_proc_copyout(pid, HOOK, cur, 5);

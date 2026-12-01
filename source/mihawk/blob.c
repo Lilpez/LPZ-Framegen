@@ -151,6 +151,7 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
       if (s->mode == 1) mh_snapshot(s, idx);
       else {
         int late = 0;                               /* o jogo atrasou: dois quadros gerados em vez de um */
+        uint32_t held = 0;                          /* how long the queue limiter held this frame back */
         if (s->fn_flipstatus) {                     /* diagnostico de ritmo + limitador de fila */
           uint64_t st[16]; for (int q = 0; q < 16; q++) st[q] = 0;
           uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
@@ -180,9 +181,20 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
             if (waited) { s->lat_waits++; s->lat_wait_us += waited; if (waited >= 40000) s->lat_timeouts++; }
           }
           s->ring[r].wait_us = waited; s->ring[r].pend_after = pend;
+          held = waited;
         }
         int want = s->fg_on ? 1 : 2;                 /* frame gen: trocas a 60 Hz; sem: 30 Hz (como o jogo) */
-        if (s->fn_fliprate && s->rate_mode != want) { s->rc_rate = ((fn_rate_t)s->fn_fliprate)(handle, want == 1 ? 0 : 1); s->rate_mode = want; s->rate_set = 1; }
+        /* the game can set 30 Hz again by itself (a mission, a menu, changing subtitles; console p20 after 55 min): every pair
+         * of our flips then shows for 4 refreshes, the queue stays full and the limiter holds the game at 15 fps until the next
+         * mode switch. With frame gen on, 60 Hz is set again when the limiter had to hold 4 frames in a row back for a
+         * quarter of a game frame or more (at 30 Hz it holds every frame ~21 ms; a normal run waits 0-0.5 ms with an
+         * occasional longer wait), and every 300 frames anyway */
+        s->held_run = held >= 8000 ? s->held_run + 1 : 0;
+        if (s->fn_fliprate && (s->rate_mode != want || (want == 1 && (s->held_run >= 4 || ++s->rate_tick >= 300)))) {
+          s->rc_rate = ((fn_rate_t)s->fn_fliprate)(handle, want == 1 ? 0 : 1);
+          if (s->rate_mode == want && s->held_run >= 4) { s->rate_fix++; s->held_run = 0; }
+          s->rate_mode = want; s->rate_set++; s->rate_tick = 0;
+        }
         if (s->fg_on) {
           if (late && s->gen_idx2 >= 0 && idx >= 0 && idx <= 1 && s->dbl_words[idx] && mh_live(s, (struct agc_cb *)dcb, idx, handle, 0, 1)) {
             s->gen_frames += 2; s->dbl_frames++; s->dbl_acc -= (int64_t)s->dbl_ticks;

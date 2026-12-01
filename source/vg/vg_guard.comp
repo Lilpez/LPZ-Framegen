@@ -170,6 +170,10 @@ void main() {
 	}
 #ifdef VECTORS_FIRST
 	if (locked) res = (c0 + p0) * 0.5;
+	/* one of the two samples is off the screen (the road arriving from the bottom edge under a followed car): the vector there
+	 * is the road's and leads onto the car and its shadow, which sit still on screen - if both real frames agree at this spot,
+	 * that is the frame (the ghost bumper and the streaks along the bottom edge; p16 capture) */
+	else if ((!cin || !pin) && maxc(abs(c0 - p0)) < 0.05) res = (c0 + p0) * 0.5;
 	/* nothing checks out (neither real frame offers a usable sample: road entering from the screen edge, under a followed car)
 	 * but both real frames show the same here: show that instead of the network's guess (streaks, a ghost bumper; p16 capture) */
 	else if (!judge && maxc(abs(c0 - p0)) < 0.04) res = (c0 + p0) * 0.5;

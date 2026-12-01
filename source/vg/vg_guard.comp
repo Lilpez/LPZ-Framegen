@@ -100,6 +100,14 @@ void main() {
 		float dq = texelFetch(dpt, clamp(ri + EDGE[j], ivec2(0), ivec2(RW - 1, RH - 1)), 0).x;
 		if (dq > dc * 1.25 + 1e-6 || dc > dq * 1.25 + 1e-6) consistent = false;
 	}
+	/* riding with the camera (the shadow under a car the camera follows): this spot AND the two spots the vector points to
+	 * are each far steadier over time than they differ from one another - the scene there sits still on screen while the
+	 * surface under it moves. A line sliding with the floor fails it: the spot it points to changed between the frames.
+	 * There the real frames agree, so the frame between them shows what they show (console p14: shadow tore into specks) */
+	float contrast = maxc(abs(cs - c0));
+	float steady = max(maxc(abs(c0 - p0)), max(maxc(abs(cs - samp4k(prevt, co))), maxc(abs(ps - samp4k(curt, po)))));
+	bool locked = contrast > 0.06 && steady < 0.35 * contrast && length(mh) > 3.0;
+	if (locked) consistent = false;
 #define VF_SKIP && !consistent
 #else
 #define VF_SKIP
@@ -160,6 +168,12 @@ void main() {
 		if (flips >= 3) res = (cs + ps) * 0.5;
 #endif
 	}
+#ifdef VECTORS_FIRST
+	if (locked) res = (c0 + p0) * 0.5;
+	/* nothing checks out (neither real frame offers a usable sample: road entering from the screen edge, under a followed car)
+	 * but both real frames show the same here: show that instead of the network's guess (streaks, a ghost bumper; p16 capture) */
+	else if (!judge && maxc(abs(c0 - p0)) < 0.04) res = (c0 + p0) * 0.5;
+#endif
 	if (hudat(vec2(o)) > 0.02) res = c0;                       // o proprio HUD: parado, do quadro atual
 	if (ext.e[2] < uint(RW * RH) / 4000u) res = G;             // cena parada no jogo (menu/pausa): fica o do Lossless
 	imageStore(outi, o, vec4(res, 1.0));

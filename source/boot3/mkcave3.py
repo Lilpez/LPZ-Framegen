@@ -4,7 +4,8 @@ NAO acrescenta nada (estado 3) - o jogo fica como sem o LPZ (em HDR a frame gen 
 junto dos buffers de 10 bits travou o console ao fechar o jogo). Em SDR: aloca e mapeia um buffer 4K (32 MiB), poe
 na tabela do jogo logo apos os dele e registra count+1. Depois segue para o stub original.
 Estado (CAVE_STATE): +0 estado (2 = pronto, 3 = HDR: nada feito), +4 indice do 3o, +8 va, +0x10 phys, +0x18 rc alloc,
-+0x1c rc map, +0x20 count original. Monta com o clang (sintaxe Intel); enderecos absolutos (eboot em 0x400000)."""
++0x1c rc map, +0x20 count original, +0x24 opcoes (bit 0: HDR experimental ligado - acrescenta o 3o buffer tambem em HDR;
+o atributo do registro e o do proprio jogo, entao o buffer sai em 2:10:10:10 como os dele). Monta com o clang (sintaxe Intel); enderecos absolutos (eboot em 0x400000)."""
 import os, subprocess, tempfile
 B = 0x400000
 CAVE = B + 0x8f6bc00
@@ -33,6 +34,8 @@ movabs rcx, {FMT:#x}
 movzx ecx, byte ptr [rcx]
 cmp ecx, 24
 jne sdr
+test byte ptr [rax + 0x24], 1
+jnz sdr
 mov dword ptr [rax], 3
 jmp done
 sdr:

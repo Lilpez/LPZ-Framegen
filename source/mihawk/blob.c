@@ -25,7 +25,7 @@ struct agc_cb { uint32_t *bottom, *top, *up, *down; };
 static __attribute__((noinline)) void mh_setup(struct mh_state *s) {
   s->stage = 1;
   s->fmt = *(volatile uint8_t *)MH_FMT_ADDR;
-  if (s->fmt != 28) { s->stage = -4; return; }   /* so SDR (28). HDR (24): buffers e texturas do jogo mudam (ainda nao suportado) */
+  if (s->fmt != 28 && s->fmt != 24) { s->stage = -4; return; }   /* SDR (28) ou HDR (24, 10 bits: o injetor descreve os buffers como 2_10_10_10; so chega aqui em HDR com a opcao hdr=1) */
   uint64_t pool = ((fn_dmsize_t)s->fn_dmsize)();
   int64_t phys = 0;
   s->rc_alloc = ((fn_alloc_t)s->fn_alloc)(0, (int64_t)pool, s->size, 0x200000, 12, &phys);
@@ -143,6 +143,7 @@ __attribute__((section(".text.entry")))
 void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
   struct mh_state *s = (struct mh_state *)MH_STATE_ADDR;
   s->calls++;
+  if (s->magic == MH_MAGIC) { s->game_flip_mode = mode; if (s->force_vsync && (mode == 2 || mode == 3 || mode == 6)) mode = 1; }   /* sem rasgo: troca so no vsync */
   if (s->magic == MH_MAGIC) {
     if (s->stage == 0) mh_setup(s);
     else if (s->stage == 3 && s->copy_seq != s->copy_done) mh_copy(s);
@@ -171,7 +172,7 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
             if (acc > v * 3 / 4 && pend <= s->dbl_pend_max) late = 1;
             s->dbl_acc = acc;
           } else s->dbl_acc = 0;
-          int32_t lim = s->fg_on ? s->fila_max : (s->fila_max + 1) / 2;   /* sem frame gen: 1 troca por quadro */
+          int32_t lim = s->fila_max;   /* (30/11) sempre 2 trocas por quadro do jogo: gerado + real, ou o real 2x */
           if (lim > 0 && s->fn_usleep && s->rate_mode) {
             while ((int32_t)pend > lim && waited < 40000) {
               ((fn_usleep_t)s->fn_usleep)(500); waited += 500;
@@ -183,28 +184,37 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
           s->ring[r].wait_us = waited; s->ring[r].pend_after = pend;
           held = waited;
         }
-        int want = s->fg_on ? 1 : 2;                 /* frame gen: trocas a 60 Hz; sem: 30 Hz (como o jogo) */
+        int want = 1;   /* 30/11: sempre 60 Hz enquanto roda (trocar para 30 Hz na pausa da frame gen mudava o modo de video: tela preta) */
         /* the game can set 30 Hz again by itself (a mission, a menu, changing subtitles; console p20 after 55 min): every pair
          * of our flips then shows for 4 refreshes, the queue stays full and the limiter holds the game at 15 fps until the next
-         * mode switch. With frame gen on, 60 Hz is set again when the limiter had to hold 4 frames in a row back for a
-         * quarter of a game frame or more (at 30 Hz it holds every frame ~21 ms; a normal run waits 0-0.5 ms with an
-         * occasional longer wait), and every 300 frames anyway */
+         * mode switch. 60 Hz is set again when the limiter had to hold 4 frames in a row back for a quarter of a game frame
+         * or more (at 30 Hz it holds every frame ~21 ms; a normal run waits 0-0.5 ms with an occasional longer wait), and
+         * every 300 frames anyway */
         s->held_run = held >= 8000 ? s->held_run + 1 : 0;
-        if (s->fn_fliprate && (s->rate_mode != want || (want == 1 && (s->held_run >= 4 || ++s->rate_tick >= 300)))) {
+        if (s->fn_fliprate && (s->rate_mode != want || s->held_run >= 4 || ++s->rate_tick >= 300)) {
           s->rc_rate = ((fn_rate_t)s->fn_fliprate)(handle, want == 1 ? 0 : 1);
           if (s->rate_mode == want && s->held_run >= 4) { s->rate_fix++; s->held_run = 0; }
           s->rate_mode = want; s->rate_set++; s->rate_tick = 0;
         }
+        int dup = 1;
         if (s->fg_on) {
           if (late && s->gen_idx2 >= 0 && idx >= 0 && idx <= 1 && s->dbl_words[idx] && mh_live(s, (struct agc_cb *)dcb, idx, handle, 0, 1)) {
+            dup = 0;
             s->gen_frames += 2; s->dbl_frames++; s->dbl_acc -= (int64_t)s->dbl_ticks;
             ((fn_setflip_t)s->fn_setflip)(dcb, handle, s->gen_idx, mode, arg);    /* t = 1/3 no 3o buffer */
             ((fn_setflip_t)s->fn_setflip)(dcb, handle, s->gen_idx2, mode, arg);   /* t = 2/3 no 4o buffer */
           } else if (mh_live(s, (struct agc_cb *)dcb, idx, handle, 0, 0)) {
-            s->gen_frames++;
+            s->gen_frames++; dup = 0;
             ((fn_setflip_t)s->fn_setflip)(dcb, handle, s->gen_idx, mode, arg);   /* quadro gerado no 3o buffer */
           }
         } else if (mh_live(s, (struct agc_cb *)dcb, idx, handle, 1, 0)) s->solo_frames++;
+        /* 30/11: a saida fica sempre em 60 Hz. Sem quadro gerado neste quadro (frame gen desligada, carregando, pausada)
+         * o quadro REAL vai 2x para a tela: o jogo continua a 30 (antes, com uma troca so, ele disparava para 60). */
+        if (dup && s->rate_mode == 1 && idx >= 0 && idx <= 1) {
+          struct agc_cb *cb = (struct agc_cb *)dcb;
+          if (cb->up && cb->down && cb->up >= cb->bottom && cb->up <= cb->down && (uint64_t)(cb->down - cb->up) >= 96)
+            ((fn_setflip_t)s->fn_setflip)(dcb, handle, idx, mode, arg);
+        }
       }
     } else if (s->req_stop && (s->stage == 3 || s->stage == 5 || s->stage == 6 || s->stage == -3)) {
       if (s->rate_mode == 1 && s->fn_fliprate) { s->rc_rate_back = ((fn_rate_t)s->fn_fliprate)(handle, 1); s->rate_mode = 2; }   /* volta a 30 Hz */

@@ -1,0 +1,46 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// MOTION BLUR (v1.2, aprovado pelo usuario): depois da frame gen, no quadro GERADO e no REAL, cada pixel borra um pouco
+// na direcao do proprio vetor do jogo (fracao de um quadro). Parado = nitido. Ficam de fora: o HUD do jogo e a PERSONAGEM
+// e o que esta tao perto quanto ela (o carro que voce dirige): nitidos, como o olho acompanha quem voce controla.
+// Intensidade nos bits 8-9 da palavra 12 do buffer do menu (0 desligado, 1 leve, 2 medio, 3 forte).
+layout(binding = 0) uniform texture2D mvt;     // vetores do jogo
+layout(binding = 1) uniform texture2D uit;     // camada do HUD do jogo (4K)
+layout(std430, binding = 2) readonly buffer EXTB { uint e[]; } ext;
+layout(std430, binding = 3) readonly buffer UI { uint w[]; } ui;
+layout(binding = 4, rgba8) uniform image2D outi;
+layout(binding = 5) uniform texture2D dpt;     // profundidade do jogo (atual)
+const vec2 OS = vec2(3840.0, 2160.0);
+float hudat(ivec2 o) { vec4 u = texelFetch(uit, clamp(o, ivec2(0), ivec2(3839, 2159)), 0); return max(u.a, max(u.r, max(u.g, u.b))); }
+void main() {
+	ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+	if (o.x >= 3840 || o.y >= 2160) return;
+	if ((ui.w[12] & 0x80000000u) != 0u) return;   // HDR (experimental): parado
+	uint lvl = (ui.w[12] >> 8) & 3u;
+	if (lvl == 0u || ui.w[0] != 0u) return;                     // desligado, ou menu aberto
+	int RW = min(max(int(ext.e[0]), 1), pc.EW), RH = min(max(int(ext.e[1]), 1), pc.EH);
+	if (ext.e[2] < uint(RW * RH) / 4000u) return;               // cena parada (menu do jogo, pausa): nitido
+	vec2 s = vec2(RW, RH) / OS;
+	ivec2 ri = clamp(ivec2((vec2(o) + 0.5) * s), ivec2(0), ivec2(RW - 1, RH - 1));
+	vec2 v = texelFetch(mvt, ri, 0).xy * (float(RW) / float(pc.EW)) / s;   // movimento de um quadro, em pixels 4K
+	v *= lvl == 1u ? 0.25 : lvl == 2u ? 0.4 : 0.6;
+	float L = length(v);
+	if (L < 1.5) return;                                         // parado: nitido
+	// personagem: o mais perto num trecho logo abaixo do centro (igual ao Guard); o que estiver tao perto quanto ela nao borra
+	float dref = 0.0;
+	for (int j = 0; j < 5; j++) dref = max(dref, texelFetch(dpt, ivec2(int(float(RW) * (0.44 + 0.03 * float(j))), int(float(RH) * 0.62)), 0).x);
+	float lim = dref > 0.0 ? dref * 0.87 : 1e9;   // so o que esta praticamente na distancia dela (~1,15x): o chao e o resto perto continuam borrando
+	if (texelFetch(dpt, ri, 0).x >= lim) return;
+	if (hudat(o) > 0.02) return;                                 // HUD: nitido
+	if (L > 48.0) v *= 48.0 / L;                                  // limite (corte de camera, vetor estranho)
+	vec3 acc = vec3(0.0); float n = 0.0;
+	for (int j = 0; j < 7; j++) {
+		ivec2 q = clamp(o + ivec2(round(v * (float(j) / 6.0 - 0.5))), ivec2(0), ivec2(3839, 2159));
+		if (hudat(q) > 0.02) continue;                           // nao puxar o HUD para dentro do borrao
+		ivec2 rq = clamp(ivec2((vec2(q) + 0.5) * s), ivec2(0), ivec2(RW - 1, RH - 1));
+		if (texelFetch(dpt, rq, 0).x >= lim) continue;           // nem a personagem (sem halo dela no fundo)
+		acc += imageLoad(outi, q).rgb; n += 1.0;
+	}
+	if (n > 0.0) imageStore(outi, o, vec4(acc / n, 1.0));
+}

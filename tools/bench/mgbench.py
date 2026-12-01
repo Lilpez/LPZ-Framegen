@@ -1,9 +1,11 @@
 """LPZ Framegen - replay Balanced (MihawkGen network + RCAS + Guard) on the PC, on a console capture.
 
-    python tools/bench/mgbench.py --capture console-tests/cap1/cap3_ [--out DIR] [--set FILE:OLD=>NEW ...]
+    python tools/bench/mgbench.py --capture console-tests/cap1/cap3_ [--out DIR] [--fx N] [--blur 0-3] [--set FILE:OLD=>NEW ...]
+
+--fx is the Guard option word (menu_logic.h): 49 Performance (default), 23 Balanced, 67 Sharp (vectors first)
 
 The pass list is source/mihawk/mkpipe.py's (the same one the PS5 runs), with the network's SPIR-V from source/mihawk and
-the Guard chain from source/vg compiled like tools/bench/bench.py. UI passes (counter, menu, box copies, snapshot) are
+the v1.2 Guard chain (block mask, Guard, optional motion blur) from source/vg compiled like tools/bench/bench.py. UI passes (counter, menu, box copies, snapshot) are
 left out. Writes side-by-side PNGs (previous | network only / current | network + Guard) and prints the mean brightness
 of each frame: a generated frame should sit between the previous and the current one.
 GPL-3.0-or-later. Standard library only.
@@ -32,7 +34,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--capture', required=True); ap.add_argument('--out', default=os.path.join(ROOT, 'build', 'mgbench'))
     ap.add_argument('--set', action='append', default=[]); ap.add_argument('--crop', default='1200,500,1400')
-    ap.add_argument('--no-guard', action='store_true')
+    ap.add_argument('--no-guard', action='store_true'); ap.add_argument('--fx', type=int, default=49); ap.add_argument('--blur', type=int, default=0)
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     cap = os.path.abspath(a.capture)
@@ -70,14 +72,17 @@ def main(argv=None):
         L.append('pass %s %d %d %s %s%s' % (os.path.join(MH, f), p['gx'], p['gy'], push, binds, ' spec=' + ','.join(map(str, spec)) if spec else ''))
         nnet += 1
     L.append('pass %s %d %d - T:GEN,T:GEN,I:NET' % (spv['blend'], g4[0], g4[1]))   # keep the network-only frame
-    if not a.no_guard:   # Guard, as in Balanced (mklsfg HYB section)
-        g = '%d %d %d,%d' % (cd(RW, 8), cd(RH, 8), RW, RH)
+    if not a.no_guard:   # Guard v1.2 (mklsfg HYB section, no projection): masks in 8x8 blocks, then Guard, then motion blur
+        import struct as _st
+        uib = os.path.join(a.out, 'ui.bin'); w = [0] * 64; w[12] = a.fx | (a.blur << 8); open(uib, 'wb').write(_st.pack('<64I', *w))
+        L.append('buffer UI 256 %s' % uib); L.append('buffer MSK %d' % (1024 * 832 * 4)); L.append('buffer DUM %d' % (RW * 8 * 4))
+        g = '%d %d %d,%d' % (cd(RW, 8), cd(RH, 8), RW, RH); gm = '%d %d %d,%d' % (cd(288, 8), cd(162, 8), RW, RH)
         V = lambda n, b, grid=g: L.append('pass %s %s %s' % (spv[n], grid, b))
-        V('vg_clear', 'B:KEY,B:IDXA,B:EXTB'); V('vg_ext', 'T:MV2,T:DP2,T:DP0,T:DPZ,B:EXTB')
-        V('vg_splat1', 'T:MV2,T:DP2,B:KEY,B:EXTB'); V('vg_splat2', 'T:MV2,T:DP2,B:KEY,B:IDXA,B:EXTB')
-        x, y = 'IDXA', 'IDXB'
-        for fs in ('fg', 32, 16, 8, 4, 2, 1): V('vg_fill_%s' % fs, 'T:DP2,B:%s,B:%s,B:EXTB' % (x, y)); x, y = y, x
-        V('vg_guard', 'S,T:C0,T:C2,T:MV2,T:DP2,T:DP0,T:H2,B:%s,B:EXTB,I:GEN' % x, '%d %d %d,%d' % (g4[0], g4[1], RW, RH))
+        V('vg_clear', 'B:DUM,B:DUM,B:EXTB', '1 1 %d,%d' % (RW, RH)); V('vg_ext', 'T:MV2,T:DP2,T:DP0,T:DPZ,B:EXTB')
+        V('vg_maska', 'S,T:MV2,T:DP2,T:H2,B:EXTB,B:MSK', gm); V('vg_maskb', 'B:MSK', gm); V('vg_maskc', 'B:MSK', gm)
+        g4s = '%d %d %d,%d' % (g4[0], g4[1], RW, RH)
+        V('vg_guard', 'S,T:C0,T:C2,T:MV2,T:DP2,T:DP0,T:H2,B:MSK,B:EXTB,I:GEN,B:UI', g4s)
+        if a.blur: V('vg_blur', 'T:MV2,T:H2,B:EXTB,B:UI,I:GEN,T:DP2', g4s)
     crop = tuple(int(v) for v in a.crop.split(','))
     L.append('pass %s 240 135 0,0,0 S,T:C0,T:NET,T:C2,I:SBS' % spv['sbs'])
     L.append('pass %s 240 135 %d,%d,%d S,T:NET,T:GEN,T:C2,I:SBSC' % ((spv['sbs'],) + crop))

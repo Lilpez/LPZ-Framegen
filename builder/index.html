@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LPZ Lossless Builder</title>
+<style>
+  :root { --bg:#0c0f18; --panel:#141927; --line:#262d42; --txt:#e6e9f2; --dim:#8a94a8; --acc:#48a0ff; --ok:#40d678; --warn:#ffb24d; --bad:#ff7a6e; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.5 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:32px 16px 64px; }
+  h1 { font-size:34px; margin:0 0 4px; letter-spacing:-.5px; } h1 b { color:var(--acc); }
+  .sub { color:var(--dim); margin:0 0 24px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:20px; margin:16px 0; }
+  .card h2 { font-size:18px; margin:0 0 8px; }
+  ol { margin:8px 0 0; padding-left:22px; } li { margin:6px 0; }
+  code { background:#0a0d15; border:1px solid var(--line); border-radius:6px; padding:1px 6px; font-size:14px; word-break:break-all; }
+  #drop { border:2px dashed var(--line); border-radius:16px; padding:34px 16px; text-align:center; cursor:pointer; transition:.15s; }
+  #drop.over { border-color:var(--acc); background:#18203a; }
+  #drop strong { display:block; font-size:19px; margin-bottom:4px; }
+  #drop span { color:var(--dim); font-size:14px; }
+  button { background:var(--acc); color:#04101f; border:0; border-radius:12px; padding:13px 22px; font:600 16px inherit; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:default; }
+  #bar { height:10px; background:#0a0d15; border-radius:6px; overflow:hidden; margin:14px 0 8px; } #bar i { display:block; height:100%; width:0; background:var(--acc); transition:width .2s; }
+  #log { font:13px/1.5 ui-monospace,Consolas,monospace; color:var(--dim); white-space:pre-wrap; max-height:220px; overflow:auto; margin:8px 0 0; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .small { color:var(--dim); font-size:14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1><b>LPZ</b> Lossless Builder</h1>
+  <p class="sub">Turns your own Lossless Scaling into a pack that LPZ Framegen can load on the PS5.</p>
+
+  <div class="card">
+    <h2>Before you start</h2>
+    <ol>
+      <li>You need to own <b>Lossless Scaling</b> (Steam). Find <code>Lossless.dll</code> in its install folder:<br><code>Steam\steamapps\common\Lossless Scaling\Lossless.dll</code></li>
+      <li>Everything runs in this browser tab. <b>Your file is not uploaded anywhere.</b></li>
+      <li>The result is one small file, <code>lossless.pack</code>, made only for your console. Do not share it.</li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2>1. Choose your Lossless.dll</h2>
+    <div id="drop"><strong>Drop Lossless.dll here</strong><span>or click to choose the file</span></div>
+    <input id="file" type="file" accept=".dll" hidden>
+    <div id="bar"><i></i></div>
+    <div id="status" class="small">Loading the builder…</div>
+    <div id="log"></div>
+  </div>
+
+  <div class="card">
+    <h2>2. Save the pack</h2>
+    <button id="save" disabled>Download lossless.pack</button>
+    <p class="small" id="packinfo"></p>
+  </div>
+
+  <div class="card">
+    <h2>3. Copy it to the PS5</h2>
+    <ol>
+      <li>With the game closed, send the file by FTP to <code>/data/lpz/lossless.pack</code>.</li>
+      <li>Start the game. In the LPZ menu, <b>Generator</b> can now be switched to <b>Lossless</b>.</li>
+      <li>If Lossless stays grey, the pack is missing, damaged, or made for another LPZ version: build it again with the builder that came with your LPZ.</li>
+    </ol>
+  </div>
+  <p class="small" id="ver"></p>
+  <p class="small">Part of LPZ Framegen (GPL-3.0). Uses opengnm-psbc and Mesa (MIT) compiled to WebAssembly, and Pyodide (MPL-2.0). Lossless Scaling is a product of THS; nothing of it is included in this page.</p>
+</main>
+
+<script src="lpz_bundle.js"></script>
+<script src="lpz_psbc.js"></script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const bar = p => { $("bar").firstElementChild.style.width = Math.round(p * 100) + "%"; };
+const say = (t, cls) => { $("status").className = "small " + (cls || ""); $("status").textContent = t; };
+const log = t => { $("log").textContent += t + "\n"; $("log").scrollTop = 1e9; };
+const tick = () => new Promise(r => setTimeout(r, 0));
+let py = null, psbc = null, pack = null;
+
+function b64bytes(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
+
+async function boot() {
+  try {
+    $("ver").textContent = "Builder for LPZ pack version " + LPZ_BUNDLE_ABI + "  ·  bundle " + LPZ_BUNDLE_ID;
+    psbc = await LpzPsbc();
+    py = await loadPyodide();
+    py.unpackArchive(b64bytes(LPZ_BUNDLE_B64).buffer, "zip", { extractDir: "/lpz" });
+    say("Ready. Choose your Lossless.dll.");
+  } catch (e) { say("Could not load the builder: " + e, "bad"); }
+}
+
+function compileOne(spv, types) {
+  const cap = 1 << 20, pS = psbc._malloc(spv.length), pO = psbc._malloc(cap), pM = psbc._malloc(12);
+  const nT = psbc.lengthBytesUTF8(types) + 1, pT = psbc._malloc(nT);
+  psbc.HEAPU8.set(spv, pS); psbc.stringToUTF8(types, pT, nT);
+  const n = psbc._lpz_compile(pS, spv.length, pT, pO, cap, pM);
+  let r = null;
+  if (n > 0) r = { code: psbc.HEAPU8.slice(pO, pO + n), meta: Array.from(psbc.HEAPU32.subarray(pM >> 2, (pM >> 2) + 3)) };
+  psbc._free(pS); psbc._free(pO); psbc._free(pM); psbc._free(pT);
+  return r || n;
+}
+
+async function build(file) {
+  pack = null; $("save").disabled = true; $("log").textContent = ""; $("packinfo").textContent = ""; bar(0);
+  if (!py || !psbc) { say("The builder is still loading. Try again in a moment.", "warn"); return; }
+  try {
+    say("Reading " + file.name + "…"); await tick();
+    const dll = new Uint8Array(await file.arrayBuffer());
+    py.FS.writeFile("/lpz/Lossless.dll", dll);
+    // 1) tira os shaders do DLL (so no navegador)
+    const ids = py.runPython(`
+import sys, os, runpy, io, contextlib, shutil
+shutil.rmtree('/lpz/lsfg/spv', ignore_errors=True); shutil.rmtree('/lpz/sb', ignore_errors=True); os.makedirs('/lpz/sb')
+sys.path.insert(0, '/lpz/lsfg'); sys.argv = ['extract.py', '/lpz/Lossless.dll']
+_o = io.StringIO()
+try:
+    with contextlib.redirect_stdout(_o): runpy.run_path('/lpz/lsfg/extract.py', run_name='__main__')
+    _err = ''
+except BaseException as e:
+    _err = type(e).__name__ + ': ' + str(e)
+import importlib, binds; importlib.reload(binds)
+_ids = sorted(int(f[:-4]) for f in os.listdir('/lpz/lsfg/spv')) if os.path.isdir('/lpz/lsfg/spv') else []
+[_err, [[i, ','.join(map(str, binds.B[i]))] for i in _ids if i in binds.B]]
+`).toJs();
+    if (ids[0] || !ids[1].length) throw new Error("This does not look like the Lossless Scaling Lossless.dll (" + (ids[0] || "no shaders found") + ")");
+    log("Found " + ids[1].length + " shaders in the DLL.");
+    // 2) compila cada um para a GPU do PS5
+    let k = 0;
+    for (const [id, types] of ids[1]) {
+      say("Compiling shader " + (k + 1) + " of " + ids[1].length + "…"); bar(0.05 + 0.8 * k / ids[1].length); await tick();
+      const r = compileOne(py.FS.readFile("/lpz/lsfg/spv/" + id + ".spv"), types);
+      if (typeof r === "number") throw new Error("Shader " + id + " did not compile (code " + r + ")");
+      py.FS.writeFile("/lpz/sb/" + id + ".bin", r.code);
+      py.FS.writeFile("/lpz/sb/" + id + ".meta", r.meta.join(" ") + "\n");
+      k++;
+    }
+    log("Compiled " + k + " shaders for the PS5.");
+    // 3) monta o pipe Lossless + Guard e grava o pacote
+    say("Building the pack…"); bar(0.9); await tick();
+    const res = py.runPython(`
+import os, sys, runpy, io, contextlib
+os.environ.update(LSFG_PSBC='1', LSFG_PSBC_DIR='/lpz/sb', LSFG_GUARD='1', LSFG_PACK='1', LSFG_NAME='LG50')
+for m in ('binds', 'spvinfo', 'cache2bin'): sys.modules.pop(m, None)
+os.chdir('/lpz/lsfg'); sys.argv = ['mklsfg.py']; _o = io.StringIO()
+try:
+    with contextlib.redirect_stdout(_o): runpy.run_path('/lpz/lsfg/mklsfg.py', run_name='__main__')
+    _err = ''
+except BaseException as e:
+    _err = type(e).__name__ + ': ' + str(e)
+[_err, _o.getvalue().strip().splitlines()[-1] if _o.getvalue().strip() else '']
+`).toJs();
+    if (res[0]) throw new Error("Could not build the pack (" + res[0] + ")");
+    pack = py.FS.readFile("/lpz/lsfg/lsfg_pipe_lg50.pack");
+    const h = await crypto.subtle.digest("SHA-256", pack); const hex = Array.from(new Uint8Array(h)).map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 12);
+    bar(1); say("Done. Your pack is ready.", "ok");
+    $("packinfo").textContent = "lossless.pack  ·  " + pack.length.toLocaleString() + " bytes  ·  check " + hex;
+    $("save").disabled = false;
+  } catch (e) { bar(0); say(String(e.message || e), "bad"); }
+}
+
+$("save").onclick = () => {
+  if (!pack) return;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([pack], { type: "application/octet-stream" })); a.download = "lossless.pack";
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+};
+const drop = $("drop");
+drop.onclick = () => $("file").click();
+$("file").onchange = e => { if (e.target.files[0]) build(e.target.files[0]); };
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) build(e.dataTransfer.files[0]); };
+boot();
+</script>
+</body>
+</html>

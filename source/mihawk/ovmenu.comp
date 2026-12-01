@@ -1,0 +1,27 @@
+#version 450
+// LPZ Framegen v1.2: menu. O injetor desenha o painel inteiro (menu_draw.h: formas + texto Inter) numa imagem
+// RGBA8 pre-multiplicada e linear; este passe so a mistura por cima do quadro, no canto direito.
+// A imagem fica na memoria do rascunho do MihawkGen (RASC), que esta livre enquanto o menu esta aberto
+// (a frame gen fica pausada). UI: palavra 0 = menu visivel; palavra 2 = imagem pronta (o injetor so liga depois de
+// enviar a imagem com a frame gen ja pausada, e desliga antes de a frame gen voltar).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, rgba8) uniform image2D target;
+layout(std430, binding = 1) readonly buffer UI { uint w[]; } ui;
+layout(std430, binding = 2) readonly buffer OV { uint px[]; } ov;
+
+const int OW = 1200, OH = 1464;           // caixa do menu (igual a MD_OW / caixa do mklsfg)
+const int X0 = 2570, Y0 = 340;            // canto direito: 3840 - 130 - 1080 - 60
+
+void main() {
+	if (ui.w[0] == 0u || ui.w[2] == 0u) return;
+	ivec2 q = ivec2(gl_GlobalInvocationID.xy);
+	if (q.x >= OW || q.y >= OH) return;
+	uint v = ov.px[q.y * OW + q.x];
+	uint ia = v >> 24;
+	if (ia == 0u) return;
+	vec4 s = vec4(float(v & 255u), float((v >> 8) & 255u), float((v >> 16) & 255u), float(ia)) / 255.0;
+	ivec2 p = ivec2(X0, Y0) + q;
+	vec3 d = imageLoad(target, p).rgb;
+	if (ui.w[3] != 0u) s.rgb *= 0.58;   // HDR (PQ): branco total seria o pico da TV; ~200 nits
+	imageStore(target, p, vec4(s.rgb + d * (1.0 - s.a), 1.0));
+}

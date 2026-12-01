@@ -1,5 +1,5 @@
 """LPZ Framegen - mklsfg: monta, no PC, a sequencia do LSFG (Lossless Scaling, modo performance, 1 quadro
-gerado) para rodar dentro do GTA VI, na mesma ordem e com as mesmas ligacoes do lsfg-vk (lsfg_chain.cpp,
+gerado) para rodar dentro do jogo, na mesma ordem e com as mesmas ligacoes do lsfg-vk (lsfg_chain.cpp,
 lsfg_mipmaps/alpha/beta/gamma/delta/generate.cpp). Gera lsfg_pipe.h (para o injetor).
 
 Os shaders vem do Lossless.dll do proprio jogador (extract.py -> spv/, compile.sh -> out/).
@@ -21,7 +21,6 @@ NONE = os.environ.get('LSFG_NONE', '0') == '1'
 MIHAWKG = os.environ.get('LSFG_MIHAWK', '0') == '1'  # MihawkGen + Guard (o MihawkGen gera no lugar do Lossless)
 GUARD = os.environ.get('LSFG_GUARD', '0') == '1' or MIHAWKG    # Lossless + Guard (confere e so corrige o pixel inventado)
 HYB = os.environ.get('LSFG_HYB', '0') == '1' or GUARD        # hibrido: Lossless + bordas refeitas com os vetores do jogo
-GUARD_VF = os.environ.get('LSFG_GUARD_VF', '0') == '1'   # Guard 'vectors first' (vg_guard_vf): the game's vectors wherever they check out
 VG = os.environ.get('LSFG_VG', '0') == '1'          # frame gen com os vetores do jogo (fg/vg), sem o LSFG      # so captura (bancada da frame gen com vetores do jogo), sem o LSFG   # secao de captura (diagnostico) no fim do generate
 # ids dos shaders: qualidade = performance - 23 (lsfg-vk)
 SID = (lambda s: s - 23 if QUALITY and s >= 280 else s)
@@ -29,7 +28,7 @@ cd = lambda a, b: -(-a // b)
 
 # ---- kernels
 MIHAWK = os.path.join(HERE, '..', 'mihawk')
-EXTRA = {'overlay': (3, [3]), 'menu': (0, [3, 7]), 'boxcopy': (6, [3, 3]), 'raw32': (2, [3, 3]), 'rawmv': (2, [2, 3]), 'rawdp': (2, [2, 3]), 'down4k': (0, [3, 3]), 'rawcol': (2, [2, 3]), 'rawmvf': (2, [2, 3]), 'rawdpf': (2, [2, 3]), 'vg_clear': (2, [7, 7, 7]), 'vg_ext': (2, [2, 2, 2, 2, 7]), 'vg_splat1': (2, [2, 2, 7, 7]), 'vg_splat2': (2, [2, 2, 7, 7, 7]), 'vg_fill_fg': (2, [2, 7, 7, 7]), 'vg_fill_32': (2, [2, 7, 7, 7]), 'vg_fill_16': (2, [2, 7, 7, 7]), 'vg_fill_8': (2, [2, 7, 7, 7]), 'vg_fill_4': (2, [2, 7, 7, 7]), 'vg_fill_2': (2, [2, 7, 7, 7]), 'vg_fill_1': (2, [2, 7, 7, 7]), 'vg_compose': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_hybrid': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard_vf': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_savedp': (2, [2, 3]), 'reccol': (2, [2, 3])}           # kernels do LPZ (contador, menu): push dwords, tipos
+EXTRA = {'overlay': (3, [3]), 'menu': (0, [3, 7]), 'ovmenu': (0, [3, 7, 7]), 'boxcopy': (6, [3, 3]), 'raw32': (2, [3, 3]), 'rawmv': (2, [2, 3]), 'rawdp': (2, [2, 3]), 'down4k': (0, [3, 3]), 'rawcol': (2, [2, 3]), 'rawmvf': (2, [2, 3]), 'rawdpf': (2, [2, 3]), 'vg_clear': (2, [7, 7, 7]), 'vg_ext': (2, [2, 2, 2, 2, 7]), 'vg_splat1': (2, [2, 2, 7, 7]), 'vg_splat2': (2, [2, 2, 7, 7, 7]), 'vg_fill_fg': (2, [2, 7, 7, 7]), 'vg_fill_32': (2, [2, 7, 7, 7]), 'vg_fill_16': (2, [2, 7, 7, 7]), 'vg_fill_8': (2, [2, 7, 7, 7]), 'vg_fill_4': (2, [2, 7, 7, 7]), 'vg_fill_2': (2, [2, 7, 7, 7]), 'vg_fill_1': (2, [2, 7, 7, 7]), 'vg_compose': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_hybrid': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3, 7]), 'vg_blur': (2, [2, 2, 7, 7, 3, 2]), 'vg_maska': (2, [0, 2, 2, 2, 7, 7]), 'vg_maskb': (2, [7]), 'vg_maskc': (2, [7]), 'vg_pers': (2, [0, 2, 2, 2, 2, 2, 2, 7, 3]), 'vg_savedp': (2, [2, 3]), 'reccol': (2, [2, 3])}           # kernels do LPZ (contador, menu): push dwords, tipos
 VGDIR = os.path.join(HERE, '..', 'vg', 'out')
 MH_NZ = {}                                   # kernels do MihawkGen: tamanho do grupo em z (conv)
 XPUSH = {}                                   # passe -> push fixos (ate 8 dwords) dos kernels do MihawkGen
@@ -37,7 +36,17 @@ def kpath(sid, ext):
     if isinstance(sid, str) and sid.startswith('vg_'): return os.path.join(VGDIR, '%s.%s' % (sid, ext))
     return os.path.join(MIHAWK, '%s.%s' % (sid, ext)) if sid in EXTRA else os.path.join(HERE, 'out', '%d.%s' % (sid, ext))
 from cache2bin import extract as cache_code
+PSBC = os.environ.get('LSFG_PSBC', '0') == '1'      # shaders do Lossless compilados pelo psbc (o compilador da pagina web / do console)
+PSBCDIR = os.path.expanduser(os.environ.get('LSFG_PSBC_DIR', '~/lpzb/sb2'))
+def kernel_info_psbc(sid):
+    code = open(os.path.join(PSBCDIR, '%d.bin' % sid), 'rb').read()
+    r1, r2, lds = map(int, open(os.path.join(PSBCDIR, '%d.meta' % sid)).read().split())
+    assert (r2 >> 1) & 31 == 3 and not (r2 & 1), (sid, hex(r2))     # user SGPRs: 0, 0, tabela; sem scratch
+    ws = struct.unpack('<%dI' % (len(code) // 4), code)
+    return dict(sid=sid, code=code, rsrc1=r1, rsrc2=r2, ls=local_size(os.path.join(HERE, 'spv', '%d.spv' % sid)), npush=0, llvm=False,
+                scratch=0, psbc=1, hisent=0x1234, movk=sum(1 for x in ws if (x & 0xff80ffff) == 0xb0001234))
 def kernel_info(sid):
+    if PSBC and isinstance(sid, int): return kernel_info_psbc(sid)
     d = open(kpath(sid, 'cache'), 'rb').read()
     txt = open(kpath(sid, 'txt')).read()
     llvm = 'Shader disassembly is not supported' not in txt         # RADV com LLVM: disassembly com os bytes
@@ -91,6 +100,7 @@ GAME_PREV, GAME_CUR, GAME_GEN = -1, -2, -3
 NULL = IMG(1, 1)                       # imagem preta 1x1 (no lugar das entradas que faltam)
 OVX, OVY, OVW_, OVH_ = 48, 48, 273, 112                       # caixa do contador
 MNX, MNY, MNW_, MNH_ = (3840 - 1472) // 2, (2160 - 1088) // 2, 1472, 1088   # caixa do menu
+if GUARD: MNX, MNY, MNW_, MNH_ = 2570, 340, 1200, 1464   # menu bonito: canto direito (igual ao ovmenu.comp e ao menu_draw.h)
 SAVE_OV, SAVE_MN = IMG(OVW_, OVH_), IMG(MNW_, MNH_)            # pixels limpos embaixo deles
 # constantes (buffer uniforme, 48 bytes cada): indice -> (timestamp, first_iter, first_iter_s)
 CONSTS = [(0.0, 0, 0), (0.5, 0, 0), (0.5, 1, 0), (0.5, 0, 1)]
@@ -274,29 +284,39 @@ if MIHAWKG:   # o MihawkGen (rede neural de fluxo, fg/mihawk/mkpipe.py) gera o q
         passes.append(dict(k=K(name), gx=q['gx'], gy=q['gy'], binds=binds, mode=2, cap=2))
 if HYB:    # depois do generate do Lossless: so as bordas de profundidade sao refeitas com os vetores do jogo
     MW, MH = 2304, 1296                                    # res 60% (o injetor confere o tamanho da textura do jogo)
-    KEY, IDXA = IMG(MW, MH, FMT_R32F, lin=True), IMG(MW, MH, FMT_R32F, lin=True)
-    IDXB = KEY                                             # as chaves so servem ate o splat2: o mesmo espaco vira o 2o buffer de indices
     EXTB = IMG(64, 1, FMT_R32F, lin=True)
     PREVD = IMG(MW, MH, FMT_R32F)
     EWH = [0xEEEE0001, 0xEEEE0002]
     Bf = lambda i: ('B', i)
     def V(name, binds, w=MW, h=MH):
         passes.append(dict(k=K(name), gx=cd(w, 8), gy=cd(h, 8), binds=binds, mode=2, push=list(EWH)))
-    V('vg_clear', [Bf(KEY), Bf(IDXA), Bf(EXTB)])
-    V('vg_ext', [T(-20), T(-21), T(PREVD), T(-26), Bf(EXTB)])   # -26: a outra candidata a profundidade
-    V('vg_splat1', [T(-20), T(-21), Bf(KEY), Bf(EXTB)])
-    V('vg_splat2', [T(-20), T(-21), Bf(KEY), Bf(IDXA), Bf(EXTB)])
-    a, b = IDXA, IDXB
-    V('vg_fill_fg', [T(-21), Bf(a), Bf(b), Bf(EXTB)]); a, b = b, a
-    for st in (32, 16, 8, 4, 2, 1):
-        V('vg_fill_%d' % st, [T(-21), Bf(a), Bf(b), Bf(EXTB)]); a, b = b, a
-    V(('vg_guard_vf' if GUARD_VF else 'vg_guard') if GUARD else 'vg_hybrid', [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(a), Bf(EXTB), S(GAME_GEN)], W, H)
+    if False:     # (vg_pers fora do pipe: trocar o fundo pelo vetor quebrava as sombras) MIHAWKGEN + PERSONAGEM (30/11): o gerador puro + um passe so na personagem; sem projecao, sem Guard
+        DUM = IMG(MW, 8, FMT_R32F, lin=True)               # o vg_clear so zera as medidas (as 8 primeiras linhas dele)
+        V('vg_clear', [Bf(DUM), Bf(DUM), Bf(EXTB)], 8, 1)
+        V('vg_ext', [T(-20), T(-21), T(PREVD), T(-26), Bf(EXTB)])   # -26: a outra candidata a profundidade
+        V('vg_pers', [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(EXTB), S(GAME_GEN)], W, H)
+    else:
+        # SEM PROJECAO (30/11): o Guard acha sozinho a origem do pixel; saem vg_splat1/2 e os 7 vg_fill
+        DUM = IMG(MW, 8, FMT_R32F, lin=True)               # o vg_clear so zera as medidas (as 8 primeiras linhas dele)
+        V('vg_clear', [Bf(DUM), Bf(DUM), Bf(EXTB)], 8, 1)
+        V('vg_ext', [T(-20), T(-21), T(PREVD), T(-26), Bf(EXTB)])   # -26: a outra candidata a profundidade
+        b = IMG(1024, 832, FMT_R32F, lin=True)             # mascara em blocos de 8x8 (288x162): resumo, horizontal, vertical
+        V('vg_maska', [SAMP_EDGE, T(-20), T(-21), T(-22), Bf(EXTB), Bf(b)], 288, 162)
+        V('vg_maskb', [Bf(b)], 288, 162)
+        V('vg_maskc', [Bf(b)], 288, 162)
+        V('vg_guard', [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(b), Bf(EXTB), S(GAME_GEN), ('B', -11)], W, H)   # -11: buffer do menu (chaves na palavra 12)
+        V('vg_blur', [T(-20), T(-22), Bf(EXTB), ('B', -11), S(GAME_GEN), T(-21)], W, H)   # motion blur no gerado (liga pelos bits 8-9 da palavra 12)
     VG_TAIL = lambda: V('vg_savedp', [T(-21), S(PREVD)])
     # gravacao (diagnostico), 640x360 cada, memoria propria (o que ficasse no espaco reusado seria sobrescrito no quadro
     # seguinte, antes da copia): anterior, atual e gerado inteiros (reduzidos 6x) + gerado em resolucao cheia no carro
     CAP = []
     REC = ((GAME_PREV, 0, 0, 6, 0), (GAME_CUR, 0, 0, 6, 0), (GAME_GEN, 0, 0, 6, 0), (GAME_GEN, 1600, 1300, 1, 0))
+    if MIHAWKG: REC = ((GAME_GEN, 0, 0, 6, 0), (GAME_GEN, 0, 1440, 2, 0), (GAME_CUR, 0, 1440, 2, 0), (GAME_PREV, 0, 1440, 2, 0))   # 4 capturas, como no publicado (memoria: o pipe tem que ficar em 94 MB)   # + centro da tela em resolucao cheia (a personagem)
+    if MIHAWKG: REC += ((-21, 0, 0, 4, 2), (-20, 0, 0, 4, 1))   # (30/11) sem a projecao sobrou memoria: profundidade e vetores tambem no MihawkGen
     if not MIHAWKG: REC += ((-21, 0, 0, 4, 2), (-20, 0, 0, 4, 1))       # profundidade e vetores do jogo (so no Lossless + Guard: memoria)
+    # (30/11) capturas iguais nos dois modos com Guard: gerado inteiro + recorte de BAIXO/CENTRO da tela (a legenda), reduzido 2x:
+    # gerado, atual, anterior e a camada do HUD (alfa no vermelho) + vetores
+    REC = ((GAME_GEN, 0, 0, 6, 0), (GAME_GEN, 1600, 500, 1, 0), (GAME_CUR, 1600, 500, 1, 0), (GAME_GEN, 1280, 1440, 2, 0), (-22, 1280, 1440, 2, 3), (-21, 0, 0, 4, 2))   # centro (personagem) em resolucao cheia + baixo/centro (legenda)
     for ref, x0, y0, st, md in REC:
         CAP.append(IMG(640, 360, lin=True))
         passes.append(dict(k=K('reccol'), gx=cd(640, 8), gy=cd(360, 8), binds=[T(ref), S(CAP[-1])], mode=2, push=[x0 | (y0 << 16) | (md << 28) | (1 << 31), st], cap=1))
@@ -304,16 +324,21 @@ if HYB:    # depois do generate do Lossless: so as bordas de profundidade sao re
 OVW, OVH = 9 * 28 + 28 - 7, 2 * 49 + 28 - 14
 MNW, MNH = 44 * 32 + 64, 16 * 64 + 64
 UIB = ('B', -11)
+OVIMG = IMG(1216, 1464, lin=True) if GUARD else None   # imagem do painel do menu (1200x1464 RGBA8), enviada pelo injetor
+def MENU(target, mode=2):   # modos com Guard: menu bonito (imagem pronta do injetor); os outros: menu de texto
+    if GUARD: P('ovmenu', cd(MNW_, 8), cd(MNH_, 8), [S(target), UIB, ('B', OVIMG)], mode)
+    else: P('menu', cd(MNW, 8), cd(MNH, 8), [S(target), UIB], mode)
 P('overlay', cd(OVW, 8), cd(OVH, 8), [S(GAME_GEN)])
-P('menu', cd(MNW, 8), cd(MNH, 8), [S(GAME_GEN), UIB])
+MENU(GAME_GEN)
 P('overlay', cd(OVW, 8), cd(OVH, 8), [S(GAME_PREV)])          # de novo no anterior (limpo antes do generate)
-P('menu', cd(MNW, 8), cd(MNH, 8), [S(GAME_PREV), UIB])
+MENU(GAME_PREV)
+if GUARD: V('vg_blur', [T(-20), T(-22), Bf(EXTB), ('B', -11), S(GAME_CUR), T(-21)], W, H)   # motion blur no real, depois de usado na geracao
 PB(OVX, OVY, 0, 0, OVW_, OVH_, GAME_CUR, SAVE_OV); PB(MNX, MNY, 0, 0, MNW_, MNH_, GAME_CUR, SAVE_MN)
 P('overlay', cd(OVW, 8), cd(OVH, 8), [S(GAME_CUR)])
-P('menu', cd(MNW, 8), cd(MNH, 8), [S(GAME_CUR), UIB])
+MENU(GAME_CUR)
 PB(OVX, OVY, 0, 0, OVW_, OVH_, GAME_CUR, SAVE_OV, 4); PB(MNX, MNY, 0, 0, MNW_, MNH_, GAME_CUR, SAVE_MN, 4)
 P('overlay', cd(OVW, 8), cd(OVH, 8), [S(GAME_CUR)], 4)
-P('menu', cd(MNW, 8), cd(MNH, 8), [S(GAME_CUR), UIB], 4)
+MENU(GAME_CUR, 4)
 
 if VG or HYB: VG_TAIL()                                           # depois de tudo: profundidade deste quadro para o proximo
 # confere as ligacoes com os tipos de cada shader
@@ -334,14 +359,20 @@ for k in kernels:
     koff.append(len(code))
     if not k['llvm']:                         # sem disassembly com bytes: procura o s_movk_i32 sN, 0x8000 no binario
         ws = struct.unpack('<%dI' % (len(k['code']) // 4), k['code'])
-        hits = [j for j, x in enumerate(ws) if (x & 0xff80ffff) == 0xb0008000]
+        hits = [j for j, x in enumerate(ws) if (x & 0xff80ffff) == (0xb0000000 | k.get('hisent', 0x8000))]
         assert len(hits) == k['movk'], (k['sid'], hits, k['movk'])
         hipatch += [len(code) // 4 + j for j in hits]
         code += k['code']; continue
     dis = open(kpath(k['sid'], 'txt')).read().split('disasm:', 1)[1]; idx = 0
+    _n0 = 1 + sum(len(_m.group(1).split()) for _m in (re.search(r';\s*([0-9a-f]{8}(?:\s+[0-9a-f]{8})*)\s*$', _l) for _l in dis.split('s_endpgm')[0].splitlines()[:-1]) if _m)
+    COM_REP = _n0 * 4 != len(k['code'])
     for line in dis.splitlines():
         m = re.search(r';\s*([0-9a-f]{8}(?:\s+[0-9a-f]{8})*)\s*$', line)
-        if not m: continue
+        if not m:
+            rp = re.search(r'\(then repeated (\d+) times\)', line)
+            if rp and COM_REP: idx += lastw * int(rp.group(1))
+            continue
+        lastw = len(m.group(1).split())
         if re.search(r's_movk_i32 s\d+, 0x8000\b', line):
             assert (int(m.group(1).split()[0], 16) & 0xff80ffff) == 0xb0008000
             hipatch.append(len(code) // 4 + idx)
@@ -371,7 +402,7 @@ N = NAME
 with open(os.path.join(HERE, 'lsfg_pipe_%s.h' % N.lower()), 'w', newline='\n') as f:
     f.write('/* gerado por mklsfg.py - nao editar (LSFG %s, fluxo %.2f) */\n#pragma once\n#include <stdint.h>\n' % ('qualidade' if QUALITY else 'performance', FLOW_SCALE))
     f.write('#include "lsfg_types.h"\n')
-    f.write('static const struct lp_kernel %s_KERNELS[] = {\n' % N + ''.join('  {%#x, %#x, %#x, %d, %d, %d, %d, %d}, /* %s */\n' % ((koff[i], k['rsrc1'], k['rsrc2']) + k['ls'] + (k['npush'], k['scratch'], k['sid'])) for i, k in enumerate(kernels)) + '};\n')
+    f.write('static const struct lp_kernel %s_KERNELS[] = {\n' % N + ''.join('  {%#x, %#x, %#x, %d, %d, %d, %d, %d, %d}, /* %s */\n' % ((koff[i], k['rsrc1'], k['rsrc2']) + k['ls'] + (k['npush'], k['scratch'], k.get('psbc', 0), k['sid'])) for i, k in enumerate(kernels)) + '};\n')
     f.write('static const struct lp_image %s_IMAGES[] = {\n' % N + ''.join('  {%#x, %#x, %d, %d, %d, %d},\n' % (im['off'], im['size'], im['w'], im['h'], im['fmt'], im['sw']) for im in images) + '};\n')
     rows = []
     for p in passes:
@@ -395,6 +426,24 @@ with open(os.path.join(HERE, 'lsfg_pipe_%s.h' % N.lower()), 'w', newline='\n') a
     f.write('  {%s}, %d, %d, %d, %d, %d' % (','.join(str(c) for c in (CAP + [0] * 8)[:8]), CAPW if CAP else 0, CAPH if CAP else 0, CAPX, CAPY, 1 if (VG or NONE or HYB) else 0))
     if WINIT: f.write(',\n  %s_XPUSH, %s_INIT, %d, %d' % (N, N, len(WINIT[1]), WINIT[0]))
     f.write('\n};\n')
+if os.environ.get('LSFG_PACK', '0') == '1':   # pacote binario do pipe (o elf publico carrega de /data/lpz/lossless.pack)
+    assert not WINIT, 'pacote: so pipes sem dados iniciais (Lossless)'
+    def al4(b): return b + b'\0' * (-len(b) % 4)
+    head = struct.pack('<8sII', b'LPZPACK1', 2, 0)
+    head += struct.pack('<6I', len(kernels), len(images), NPASS, len(hipatch), len(consts), len(code))
+    head += struct.pack('<7Q', L['TABLES'], L['MARK'], L['CONST'], L['STREAM'], L['UI'], L['IMAGES'], L['TOTAL'])
+    head += struct.pack('<6i', flow_w, flow_h, NULL, NVAR, TABLE_SZ, int(round(FLOW_SCALE * 100)))
+    head += struct.pack('<Q4I', L['SCRATCH'], SCR_WAVES, SCR_WAVE, 1 if QUALITY else 0, 0)
+    head += struct.pack('<8i', *((CAP + [0] * 8)[:8])) + struct.pack('<6i', CAPW if CAP else 0, CAPH if CAP else 0, CAPX, CAPY, 1 if (VG or NONE or HYB) else 0, 0)
+    body = b''.join(struct.pack('<9I', koff[i], k['rsrc1'], k['rsrc2'], k['ls'][0], k['ls'][1], k['ls'][2], k['npush'], k['scratch'], k.get('psbc', 0)) for i, k in enumerate(kernels))
+    body += b''.join(struct.pack('<6I', im['off'], im['size'], im['w'], im['h'], im['fmt'], im['sw']) for im in images)
+    for p in passes:
+        t = ''.join(b[0] for b in p['binds']).encode(); r = [b[1] for b in p['binds']] + [0] * (16 - len(p['binds'])); pu = (p.get('push', []) + [0] * 6)[:6]
+        body += struct.pack('<4B2H16s16h6I', p['k'], p['mode'], len(p['binds']), p.get('cap', 0), p['gx'], p['gy'], t, *r, *[x & 0xffffffff for x in pu])
+    body += b''.join(struct.pack('<I', x) for x in hipatch)
+    body = al4(body) + al4(bytes(consts)) + al4(bytes(code))
+    with open(os.path.join(HERE, 'lsfg_pipe_%s.pack' % N.lower()), 'wb') as pf: pf.write(head + body)
+    print('pacote: %d bytes (cabecalho %d)' % (len(head) + len(body), len(head)))
 img_total = sum(im['size'] for im in images)
 print('kernels', len(kernels), 'codigo', len(code), 'imagens', len(images), '%.1f MiB' % (img_total / 2 ** 20), 'passes', NPASS,
       'por quadro', sum(1 for p in passes if p['mode'] in (2, 5)), 'consts', len(CONSTS))

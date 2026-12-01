@@ -1,0 +1,38 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// MASCARA EM BLOCOS, 2o e 3o passes (30/11): junta os resumos dos blocos vizinhos, primeiro na horizontal (pc.EH > 0 no
+// 1o uso... ver DIR) e depois na vertical, 7 blocos para cada lado (56 px: o maior anel fixo que o Guard olha; pixel
+// rapido, que olha mais longe, ja vem marcado para o Guard conferir sempre). Marcas finais por bloco: 1 = pode haver
+// personagem (a ate 1 bloco), 2 = perto de HUD, 4 = "perto de borda" (na vizinhanca ha movimento diferente ou
+// profundidade bem diferente: a condicao que abre o Guard publicado).
+// DIR = 0: horizontal, le o resumo (0) e grava em 400000. DIR = 1: vertical, le 400000 e grava a mascara em 800000.
+const int DIR = 1;
+layout(std430, binding = 0) buffer RES { float v[]; } res;
+const int TW = 288, TH = 162;
+void main() {
+	ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+	if (t.x >= TW || t.y >= TH || pc.EW <= 0) return;
+	int src = DIR == 0 ? 0 : 400000;
+	ivec2 st = DIR == 0 ? ivec2(1, 0) : ivec2(0, 1);
+	float dmn = 1e30, dmx = -1.0; vec2 mmn = vec2(1e30), mmx = vec2(-1e30); uint f = 0u; bool leg = false;
+	for (int i = -7; i <= 7; i++) {
+		ivec2 q = clamp(t + st * i, ivec2(0), ivec2(TW - 1, TH - 1));
+		int c = src + (q.y * TW + q.x) * 8;
+		dmn = min(dmn, res.v[c]); dmx = max(dmx, res.v[c + 1]);
+		mmn = min(mmn, vec2(res.v[c + 2], res.v[c + 4])); mmx = max(mmx, vec2(res.v[c + 3], res.v[c + 5]));
+		uint fq = uint(res.v[c + 7] + 0.5);
+		if (abs(i) <= 1) f |= fq;
+		if (abs(i) <= 4 && (fq & 8u) != 0u) leg = true;   // HUD a ate 4 blocos (32 px): onde o gerador pode ter arrastado copia dele
+	}
+	f = (f & 7u) | (leg ? 8u : 0u);
+	int own = src + (t.y * TW + t.x) * 8;
+	float smn = res.v[own + 6];
+	if (DIR == 0) {
+		int b = 400000 + (t.y * TW + t.x) * 8;
+		res.v[b] = dmn; res.v[b + 1] = dmx; res.v[b + 2] = mmn.x; res.v[b + 3] = mmx.x; res.v[b + 4] = mmn.y; res.v[b + 5] = mmx.y; res.v[b + 6] = smn; res.v[b + 7] = float(f);
+	} else {
+		if (length(mmx - mmn) > 2.0 + 0.2 * smn || dmx > dmn * 1.6 + 1e-6) f |= 4u;
+		res.v[800000 + t.y * TW + t.x] = uintBitsToFloat(f);
+	}
+}

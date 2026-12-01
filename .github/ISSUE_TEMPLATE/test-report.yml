@@ -32,7 +32,7 @@ body:
     id: game
     attributes:
       label: Game ID and version
-      description: On the PS5, press Options on GTA VI > Information.
+      description: On the PS5, press Options on the game > Information.
       placeholder: "e.g. PPSA38500, 01.002.001"
     validations:
       required: true

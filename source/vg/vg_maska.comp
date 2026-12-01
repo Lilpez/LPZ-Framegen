@@ -1,0 +1,70 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// MASCARA EM BLOCOS, 1o passe (30/11, 3a versao): um resumo por bloco de 8x8 pixels da area desenhada. O Guard (4K) fazia
+// ~50 leituras por pixel so para concluir "aqui nao ha nada a fazer"; com a mascara ele sai na hora nesses blocos. Tudo
+// aqui e FOLGADO (marca a mais, nunca a menos).
+// O perfil por passe mostrou este passe custando 1,3 ms com 229 leituras por bloco (uma por pixel). Agora le 4 pixels
+// por leitura (textureGather) e so olha "o ponto abaixo" onde ha algo perto: ~60 leituras por bloco.
+// Por bloco (8 valores): prof. min, prof. max, vetor x min, x max, y min, y max, velocidade min, marcas (1 = ha ponto
+// perto e em pe (personagem); 2 = perto de HUD; 4 = rapido: o Guard confere sempre).
+// Mora num buffer proprio: resumo em 0, 2o passe em 400000, mascara final em 800000.
+layout(binding = 0) uniform sampler samp;
+layout(binding = 1) uniform texture2D mvt;     // vetores do jogo
+layout(binding = 2) uniform texture2D dpt;     // profundidade do jogo (atual)
+layout(binding = 3) uniform texture2D uit;     // camada do HUD do jogo (4K)
+layout(std430, binding = 4) readonly buffer EXTB { uint e[]; } ext;
+layout(std430, binding = 5) buffer RES { float v[]; } res;
+const vec2 OS = vec2(3840.0, 2160.0);
+const int TW = 288, TH = 162;
+float hudat(vec2 o) { vec4 u = texelFetch(uit, clamp(ivec2(round(o)), ivec2(0), ivec2(3839, 2159)), 0); return max(u.a, max(u.r, max(u.g, u.b))); }
+void main() {
+	ivec2 t = ivec2(gl_GlobalInvocationID.xy);
+	if (t.x >= TW || t.y >= TH) return;
+	int RW = max(int(ext.e[0]), 1), RH = max(int(ext.e[1]), 1);
+	float k = float(RW) / float(pc.EW);
+	ivec2 p0 = t * 8;
+	vec2 its = 1.0 / vec2(pc.EW, pc.EH);
+	float dref = 0.0;
+	for (int j = 0; j < 5; j++) dref = max(dref, texelFetch(dpt, ivec2(int(float(RW) * (0.44 + 0.03 * float(j))), int(float(RH) * 0.62)), 0).x);
+	float lim = dref > 0.0 ? dref * 0.6 : 1e30; float dy = float(max(RH * 3 / 100, 8));
+	float dmn = 1e30, dmx = -1.0, smn = 1e30, smx = 0.0; vec2 mmn = vec2(1e30), mmx = vec2(-1e30); bool tem = false;
+	for (int j = 0; j < 16; j++) {
+		vec2 c = (vec2(p0 + ivec2(j & 3, j >> 2) * 2) + 1.0) * its;      // canto comum de 4 pixels
+		vec4 d = textureGather(sampler2D(dpt, samp), c, 0);
+		vec4 mx = textureGather(sampler2D(mvt, samp), c, 0) * k, my = textureGather(sampler2D(mvt, samp), c, 1) * k;
+		vec4 sp = sqrt(mx * mx + my * my);
+		dmn = min(dmn, min(min(d.x, d.y), min(d.z, d.w))); dmx = max(dmx, max(max(d.x, d.y), max(d.z, d.w)));
+		mmn = min(mmn, vec2(min(min(mx.x, mx.y), min(mx.z, mx.w)), min(min(my.x, my.y), min(my.z, my.w))));
+		mmx = max(mmx, vec2(max(max(mx.x, mx.y), max(mx.z, mx.w)), max(max(my.x, my.y), max(my.z, my.w))));
+		smn = min(smn, min(min(sp.x, sp.y), min(sp.z, sp.w))); smx = max(smx, max(max(sp.x, sp.y), max(sp.z, sp.w)));
+		if (any(greaterThanEqual(d, vec4(lim)))) {       // perto: e em pe? (o ponto abaixo nao esta bem mais perto)
+			vec4 db = textureGather(sampler2D(dpt, samp), c + vec2(0.0, dy) * its, 0);
+			if (any(bvec4(d.x >= lim && db.x <= d.x * 1.07, d.y >= lim && db.y <= d.y * 1.07, d.z >= lim && db.z <= d.z * 1.07, d.w >= lim && db.w <= d.w * 1.07))) tem = true;
+		}
+	}
+	float fl = tem ? 1.0 : 0.0;
+	// perto de HUD: os mesmos 8 pontos que o Guard olha (150 / 300 px em 4K), a partir do centro do bloco (+- meio bloco de folga)
+	{
+		vec2 s = vec2(RW, RH) / OS; bool ph = false;
+		vec2 o = (vec2(p0) + 4.0) / s - 0.5;
+		for (int j = 0; j < 8; j++) {
+			float an = float(j) * 0.7854; vec2 dir = vec2(cos(an), sin(an)); float rad = (j & 1) == 0 ? 150.0 : 300.0;
+			if (hudat(o + dir * rad) > 0.02 || hudat(o + dir * (rad - 10.0)) > 0.02) ph = true;
+		}
+		if (ph) fl += 2.0;
+	}
+	{   // HUD dentro deste bloco? (grade de 4x4 leituras de 2x2 pixels: pega tracos de 3 px para cima)
+		vec2 s = vec2(RW, RH) / OS; bool hh = false;
+		for (int j = 0; j < 16; j++) {
+			vec2 c = ((vec2(p0) + (vec2(float(j & 3), float(j >> 2)) + 0.5) * 2.0) / s + 0.5) / OS;
+			vec4 ga = textureGather(sampler2D(uit, samp), c, 3), gg = textureGather(sampler2D(uit, samp), c, 1);
+			if (any(greaterThan(max(ga, gg), vec4(0.02)))) hh = true;
+		}
+		if (hh) fl += 8.0;
+	}
+	if (smx > 48.0) fl += 4.0;
+	if (t.x == 0 && t.y == 0) res.v[850000] = dref;   // referencia da personagem, para o Guard
+	int b = (t.y * TW + t.x) * 8;
+	res.v[b] = dmn; res.v[b + 1] = dmx; res.v[b + 2] = mmn.x; res.v[b + 3] = mmx.x; res.v[b + 4] = mmn.y; res.v[b + 5] = mmx.y; res.v[b + 6] = smn; res.v[b + 7] = fl;
+}

@@ -1,4 +1,4 @@
-"""Menoli mkpipe - monta, no PC, o pipeline do MihawkGen para rodar dentro do GTA VI:
+"""Menoli mkpipe - monta, no PC, o pipeline do MihawkGen para rodar dentro do jogo:
 kernels (codigo gfx1030 + RSRC), imagens intermediarias, pesos e a lista de passes, na
 mesma ordem e com os mesmos parametros do framegen/src/fg_neural.cpp. Gera pipe.h e weights.bin."""
 import struct, json, os, re
@@ -150,9 +150,15 @@ for k in kernels:
     koff.append(len(code))
     # posicoes (em dwords) de 's_movk_i32 sN, 0x8000': parte alta do ponteiro de descritores
     dis = open(os.path.join(HERE, k['name'] + '.txt')).read().split('disasm:', 1)[1]; idx = 0
+    _n0 = 1 + sum(len(_m.group(1).split()) for _m in (re.search(r';\s*([0-9a-f]{8}(?:\s+[0-9a-f]{8})*)\s*$', _l) for _l in dis.split('s_endpgm')[0].splitlines()[:-1]) if _m)
+    COM_REP = _n0 * 4 != len(k['code'])
     for line in dis.splitlines():
         m = re.search(r';\s*([0-9a-f]{8}(?:\s+[0-9a-f]{8})*)\s*$', line)
-        if not m: continue
+        if not m:
+            rp = re.search(r'\(then repeated (\d+) times\)', line)
+            if rp and COM_REP: idx += lastw * int(rp.group(1))
+            continue
+        lastw = len(m.group(1).split())
         if re.search(r's_movk_i32 s\d+, 0x8000\b', line):
             assert (int(m.group(1).split()[0], 16) & 0xff80ffff) == 0xb0008000
             hipatch.append(len(code) // 4 + idx)

@@ -18,5 +18,6 @@ void main() {
 	vec3 r = clamp(c.rgb, 0.0, 1.0);
 	if (mode == 1u) r = vec3(clamp(0.5 + c.r * (4.0 / 255.0), 0.0, 1.0), clamp(0.5 + c.g * (4.0 / 255.0), 0.0, 1.0), 0.0);
 	if (mode == 2u) r = vec3(sqrt(sqrt(clamp(c.r, 0.0, 1.0))));
+	if (mode == 3u) r = vec3(clamp(c.a, 0.0, 1.0), clamp(max(c.r, max(c.g, c.b)), 0.0, 1.0), 0.0);   // camada do HUD: alfa no vermelho, cor mais forte no verde
 	imageStore(dst, p, vec4(r, 1.0));
 }

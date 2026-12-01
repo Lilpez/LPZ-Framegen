@@ -1,4 +1,4 @@
-/* Menoli auto - maestro residente da frame gen do GTA VI.
+/* Menoli auto - maestro residente da frame gen do jogo.
  * Fica rodando: dispara o boot3 (espera o jogo abrir e aplica heap + 3o buffer na abertura) e,
  * quando o 3o buffer estiver registrado, dispara o MihawkGen (ligado ate o jogo fechar).
  * Um elf so: o boot3 e o MihawkGen vao embutidos aqui (.incbin) e sao enviados da memoria ao carregador local
@@ -67,7 +67,7 @@ static int launch(const unsigned char *p, const unsigned char *end) {
 static uint32_t third_buffer_state(pid_t pid) {
   uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C6F80, &st, 4); return st;
 }
-/* o desbloqueador (gtavi-unlockfps: FPS 30, resolucao, sombras, volumetricos, motion blur, correcoes) ja roda? */
+/* o desbloqueador (FPS Unlocker (leomars32012-cyber): FPS 30, resolucao, sombras, volumetricos, motion blur, correcoes) ja roda? */
 static int unlocker_running(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; int found = 0;
   if (sysctl(mib, 4, NULL, &sz, NULL, 0)) return 0;
@@ -101,9 +101,9 @@ int main(void) {
   if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
   g_log = fopen("/data/lpz/auto.txt", "w");
   logf2("lpz framegen auto " LPZ_VERSION ": residente");
-  /* o que a frame gen precisa do GTA VI FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
+  /* o que a frame gen precisa do jogo FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
    * ele pode destravar o FPS (o padrao dele e fps=60) e brigar com as mesmas correcoes: avisa. */
-  if (unlocker_running()) { logf2("aviso: GTA VI FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ Framegen: GTA VI FPS Unlocker is not needed - remove it from autoload"); }
+  if (unlocker_running()) { logf2("aviso: FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ Framegen: the FPS Unlocker is not needed - remove it from autoload"); }
   notify("LPZ Framegen " LPZ_VERSION ": automatic frame generation active");
   for (int ciclo = 1; ; ciclo++) {
     char line[160];
@@ -128,7 +128,7 @@ int main(void) {
     }
     snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d hdr=%d", ciclo, pid, ok, hdr); logf2(line);
     if (hdr) {
-      notify("LPZ Framegen: HDR is not supported yet - turn off HDR in PS5 settings");
+      notify("LPZ Framegen: off because HDR is on and HDR mode is Off. Turn HDR off in the PS5 settings, or set hdr_mode=1 in /data/lpz/config.txt");
     } else if (ok) {
       nap(8);                                     /* deixa a abertura assentar */
       if (find_game() == pid) {

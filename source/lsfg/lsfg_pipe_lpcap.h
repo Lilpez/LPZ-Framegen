@@ -3,12 +3,12 @@
 #include <stdint.h>
 #include "lsfg_types.h"
 static const struct lp_kernel LPCAP_KERNELS[] = {
-  {0x0, 0x602c0001, 0x992, 8, 8, 1, 6, 0}, /* boxcopy */
-  {0x100, 0x602c0001, 0x986, 8, 8, 1, 0, 0}, /* down4k */
-  {0x200, 0x602c0001, 0x98a, 8, 8, 1, 2, 0}, /* rawmvf */
-  {0x300, 0x602c0001, 0x98a, 8, 8, 1, 2, 0}, /* rawdpf */
-  {0x400, 0x602c0003, 0x98c, 8, 8, 1, 3, 0}, /* overlay */
-  {0xc00, 0x602c0003, 0x986, 8, 8, 1, 0, 0}, /* menu */
+  {0x0, 0x602c0001, 0x992, 8, 8, 1, 6, 0, 0}, /* boxcopy */
+  {0x100, 0x602c0001, 0x986, 8, 8, 1, 0, 0, 0}, /* down4k */
+  {0x200, 0x602c0001, 0x98a, 8, 8, 1, 2, 0, 0}, /* rawmvf */
+  {0x300, 0x602c0001, 0x98a, 8, 8, 1, 2, 0, 0}, /* rawdpf */
+  {0x400, 0x602c0003, 0x98c, 8, 8, 1, 3, 0, 0}, /* overlay */
+  {0xc00, 0x602c0003, 0x986, 8, 8, 1, 0, 0, 0}, /* menu */
 };
 static const struct lp_image LPCAP_IMAGES[] = {
   {0x0, 0x10000, 1, 1, 56, 27},

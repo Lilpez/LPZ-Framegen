@@ -1,11 +1,11 @@
 /* Menoli boot3 - na abertura: 3o buffer de tela (intercepta o registro dos buffers do jogo,
- * acrescentando um nosso no mesmo conjunto) + reduz o heap de render ("transient") do GTA VI na abertura, para sobrar
+ * acrescentando um nosso no mesmo conjunto) + reduz o heap de render ("transient") do jogo na abertura, para sobrar
  * memoria direta livre (para a frame gen). Nao altera arquivos: so a memoria do processo.
  *
- * Fluxo: rodar com o jogo FECHADO -> espera o GTA VI abrir (ate 10 min) -> congela o processo
+ * Fluxo: rodar com o jogo FECHADO -> espera o jogo abrir (ate 10 min) -> congela o processo
  * (SIGSTOP) -> confere os bytes originais e que o heap ainda nao foi criado -> troca
  * 0x2d80 paginas (728 MB) por HEAP_PAGES -> descongela. Log em /data/lpz/boot3.txt
- * Baseado nos enderecos publicados pelo ps5-fpsunlocker-gta6 (base_highres). */
+ * Baseado nos enderecos publicados pelo an FPS unlocker for PS5 (base_highres). */
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
@@ -62,6 +62,16 @@ static pid_t find_game(void) {
     if (!sceKernelGetAppInfo(ki->ki_pid, &ai) && strstr(ai.title_id, "38500")) { found = ki->ki_pid; break; } }
   free(buf); return found;
 }
+static int read_no_vignette(void) {
+  int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");
+  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "no_vignette=", 12)) v = atoi(l + 12); fclose(c); }
+  return v != 0;
+}
+static int read_hdr_opt(void) {   /* com o HDR do PS5 ligado, roda no modo HDR experimental; "hdr_mode=0" no config faz o LPZ ficar de fora */
+  int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");
+  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "hdr_mode=", 9)) v = atoi(l + 9); fclose(c); }
+  return v != 0;
+}
 static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
   if (!kernel_proc_copyin(pid, buf, addr, len)) return 0;
   uint8_t probe;   /* process gone or address not mapped: do not touch its memory map */
@@ -113,6 +123,9 @@ static int try_patch(pid_t pid) {
   if (memcmp(h, CAVE_ORIG, 5)) { fprintf(g_log, "chamada do registro diferente: %02x%02x%02x%02x%02x\n", h[0], h[1], h[2], h[3], h[4]); return -5; }
   static const uint8_t zero[0x28];
   kernel_proc_copyin(pid, zero, CAVE_STATE, sizeof zero);
+  uint32_t opts = read_hdr_opt() ? 1u : 0u;              /* bit 0: 3o buffer tambem em HDR */
+  kernel_proc_copyin(pid, &opts, CAVE_STATE + 0x24, 4);
+  fprintf(g_log, "HDR experimental: %s (hdr_mode no config)\n", opts ? "ligado" : "desligado");
   int r1 = write_code(pid, CAVE_ADDR, CAVE_CODE, sizeof CAVE_CODE);
   int r2 = write_code(pid, CAVE_HOOK, CAVE_CALL, 5);
   uint8_t c1[16], c2[5]; kernel_proc_copyout(pid, CAVE_ADDR, c1, 16); kernel_proc_copyout(pid, CAVE_HOOK, c2, 5);
@@ -120,7 +133,7 @@ static int try_patch(pid_t pid) {
   fprintf(g_log, "3o buffer: rotina rc=%d gancho rc=%d confere=%d\n", r1, r2, ok);
   return ok ? 1 : -6;
 }
-/* Correcoes do jogo trazidas do gtavi-unlockfps (PPSA38500 01.002.001), so as correcoes:
+/* Correcoes do jogo trazidas do FPS Unlocker (leomars32012-cyber) (PPSA38500 01.002.001), so as correcoes:
  *  close_fix   - CE-108255-1 ao fechar o jogo: pula a checagem sincrona SAVEDATAA00/SPACECHECK00.dat
  *  weather_fix - devolve a variacao de clima
  * Cada trecho so e escrito se estiver com os bytes originais; se ja estiver corrigido (pelo desbloqueador),
@@ -138,12 +151,18 @@ static const struct fix_site WEATHER_FIX[] = {
   {0x14e742cu, 6, {0x44,0x0f,0xb7,0x4c,0xfe,0x10}, {0x41,0xb9,0xb5,0x00,0x00,0x00}},
   {0x14e7421u, 9, {0x48,0x8b,0x74,0xd6,0x08,0x48,0x8d,0x3c,0xbf}, {0x6b,0xc0,0x43,0x66,0x0f,0x1f,0x44,0x00,0x00}},
 };
-/* graficos para a frame gen (enderecos do GTA VI 01.002.001; so aplica se o original bater):
+/* graficos para a frame gen (enderecos do jogo 01.002.001; so aplica se o original bater):
  *   motion blur desligado (o borrao estraga o quadro gerado), sombras e volumetricos mais leves (folga de GPU
- *   para a frame gen manter os 30 FPS do jogo). Achados publicados pelo GTA VI FPS Unlocker (leomars32012-cyber). */
+ *   para a frame gen manter os 30 FPS do jogo). Achados publicados pelo FPS Unlocker (leomars32012-cyber). */
 static const struct fix_site MB_FIX[] = {
   {0x4067792u, 6, {0x8a,0x80,0x28,0x05,0x00,0x00}, {0x30,0xc0,0x90,0x90,0x90,0x90}},   /* motion blur: mov al,[rax+0x528] -> xor al,al */
   {0x64bbf36u, 6, {0x8a,0x80,0x28,0x05,0x00,0x00}, {0x30,0xc0,0x90,0x90,0x90,0x90}},   /* motion blur (2o) */
+};
+/* vignette (bordas escurecidas ao dirigir/mirar): os 2 pontos achados pelo FPS Unlocker (leomars32012-cyber). Em HDR o escurecido fica
+ * bem mais evidente. "no_vignette=0" no config do LPZ deixa como o jogo vem. */
+static const struct fix_site VIG_FIX[] = {
+  {0x00a722afu, 6, {0x0f,0x85,0xa3,0x00,0x00,0x00}, {0xe9,0xa4,0x00,0x00,0x00,0x90}},
+  {0x00a724cdu, 6, {0x0f,0x85,0x30,0x01,0x00,0x00}, {0xe9,0x31,0x01,0x00,0x00,0x90}},
 };
 /* modo Performance (padrao; menu: Graphics): sombras e volumetricos mais leves. Native: como o jogo vem */
 static const struct fix_site GFX_FIX[] = {
@@ -160,10 +179,11 @@ static int read_res_pct(void) {   /* "res_pct=" no config do LPZ (menu: Render r
   if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "res_pct=", 8)) v = atoi(l + 8); fclose(c); }
   return v >= 50 && v <= 67 ? v : 60;
 }
-static int read_native_gfx(void) {   /* "graficos_nativos=1" no config do LPZ (menu: Graphics = Native) */
-  int v = 0; FILE *c = fopen("/data/lpz/config.txt", "r");
-  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "graficos_nativos=", 17)) v = atoi(l + 17); fclose(c); }
-  return v != 0;
+static int read_native_gfx(void) {   /* (30/11) padrao: graficos como o jogo vem (muita gente ja usa outros patches).
+   * "gfx_leve=1" no config do LPZ liga sombras e volumetricos mais leves. (A chave antiga graficos_nativos e ignorada.) */
+  int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");   /* padrao: ligado (folga de GPU para a frame gen); o menu desliga */
+  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "gfx_leve=", 9)) v = atoi(l + 9); fclose(c); }
+  return v == 0;
 }
 static void build_res_fix(int pct) {
   float f = pct / 100.0f; uint32_t b; memcpy(&b, &f, 4);
@@ -192,10 +212,10 @@ int main(void) {
   rename("/data/lpz/boot3.txt", "/data/lpz/boot3_anterior.txt");   /* keep the last launch's log: this one waits for the next */
   g_log = fopen("/data/lpz/boot3.txt", "w"); if (!g_log) return 1;
   setvbuf(g_log, NULL, _IONBF, 0);
-  fprintf(g_log, "lpz framegen boot3 %s: esperando o GTA VI abrir\n", LPZ_VERSION);
-  if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close GTA VI and run again"); return 1; }
+  fprintf(g_log, "lpz framegen boot3 %s: esperando o jogo abrir\n", LPZ_VERSION);
+  if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close the game and run again"); return 1; }
 #ifndef WAIT_FOREVER
-  notify("LPZ Framegen: ready. Start GTA VI");
+  notify("LPZ Framegen: ready. Start the game");
 #endif
   long start = ms_now(); pid_t pid = -1;
 #ifdef WAIT_FOREVER
@@ -224,7 +244,9 @@ int main(void) {
     apply_fix_group(pid, CLOSE_FIX, 1, "close_fix (fechar o jogo)");
     apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");
     apply_fix_group(pid, MB_FIX, 2, "motion blur");
-    if (read_native_gfx()) fprintf(g_log, "graficos: nativos (sombras e volumetricos como o jogo vem)\n");
+    if (read_no_vignette()) apply_fix_group(pid, VIG_FIX, 2, "vignette (bordas escuras)");
+    else fprintf(g_log, "vignette: como o jogo vem (no_vignette=0)\n");
+    if (read_native_gfx()) fprintf(g_log, "graficos: como o jogo vem (gfx_leve=1 no config liga sombras e volumetricos leves)\n");
     else apply_fix_group(pid, GFX_FIX, 3, "graficos (sombras, volumetricos)");
     int pct = read_res_pct(); build_res_fix(pct);
     fprintf(g_log, "resolucao interna: %d%%\n", pct);

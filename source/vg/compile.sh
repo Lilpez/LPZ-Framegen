@@ -14,16 +14,15 @@ c() { # nome spv bindings push spec
   RADVC_CACHE=out/$1.cache python3 ../shaders/radvc.py $2 $3 $4 "$5" > /dev/null 2>&1
   printf "%-14s %6s bytes  scratch=%s lds=%s\n" $1 $(stat -c %s out/$1.bin) $(grep -c 'scratch_' out/$1.txt) $(grep -c ' ds_' out/$1.txt)
 }
-glslangValidator -V --target-env vulkan1.1 -DVECTORS_FIRST vg_guard.comp -o out/vg_guard_vf.spv > /dev/null   # Guard, vectors first (its own mode)
-for X in vg_clear vg_ext vg_splat1 vg_splat2 vg_fill vg_compose vg_hybrid vg_guard vg_savedp; do glslangValidator -V --target-env vulkan1.1 $X.comp -o out/$X.spv > /dev/null || { glslangValidator -V --target-env vulkan1.1 $X.comp -o out/$X.spv; exit 1; }; done
+# the v1.2 Guard chain (no projection passes): clear, ext, the 8x8 block mask (3 passes), Guard, motion blur, savedp.
+# Bindings and push size as in source/lsfg/mklsfg.py EXTRA.
+for X in vg_clear vg_ext vg_maska vg_maskb vg_maskc vg_guard vg_blur vg_savedp; do glslangValidator -V --target-env vulkan1.1 $X.comp -o out/$X.spv > /dev/null || { glslangValidator -V --target-env vulkan1.1 $X.comp -o out/$X.spv; exit 1; }; done
 c vg_clear   out/vg_clear.spv   7,7,7 8 ""
 c vg_ext     out/vg_ext.spv     2,2,2,2,7 8 ""
-c vg_splat1  out/vg_splat1.spv  2,2,7,7 8 ""
-c vg_splat2  out/vg_splat2.spv  2,2,7,7,7 8 ""
-c vg_fill_fg out/vg_fill.spv 2,7,7,7 8 "1,1"
-for S in 32 16 8 4 2 1; do c vg_fill_$S out/vg_fill.spv 2,7,7,7 8 "$S,0"; done
-c vg_compose out/vg_compose.spv 0,2,2,2,2,2,2,7,7,3 8 ""
-c vg_hybrid  out/vg_hybrid.spv  0,2,2,2,2,2,2,7,7,3 8 ""
-c vg_guard   out/vg_guard.spv   0,2,2,2,2,2,2,7,7,3 8 ""
-c vg_guard_vf out/vg_guard_vf.spv 0,2,2,2,2,2,2,7,7,3 8 ""
+c vg_maska   out/vg_maska.spv   0,2,2,2,7,7 8 ""
+c vg_maskb   out/vg_maskb.spv   7 8 ""
+c vg_maskc   out/vg_maskc.spv   7 8 ""
+c vg_guard   out/vg_guard.spv   0,2,2,2,2,2,2,7,7,3,7 8 ""
+c vg_blur    out/vg_blur.spv    2,2,7,7,3,2 8 ""
 c vg_savedp  out/vg_savedp.spv  2,3 8 ""
+rm -f out/*.spv   # only the .bin/.cache/.txt are used (and committed)

@@ -1,0 +1,4 @@
+/* Copy to report_topic.h to enable "Report a problem" in your own build.
+ * LPZ_REPORT_TOPIC_X is your ntfy.sh topic XOR-ed with the key "LPZ-ntfy-2026" (see report_topic() in main.c). */
+#define LPZ_REPORT_TOPIC 1
+#define LPZ_REPORT_TOPIC_X ""

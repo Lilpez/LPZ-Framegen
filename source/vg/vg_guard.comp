@@ -128,6 +128,12 @@ void main() {
 			if (inside && maxc(abs(csf - psf)) < 0.03 + 0.08 * maxc(max(csf, psf))) { carried = true; carriedc = (csf + psf) * 0.5; }
 		}
 	}
+	/* drawn over the scene (the "BREAK IN" prompt that follows the car door over the character): the surface under it barely
+	 * moves, yet the two spots its vector points to look nothing alike, because the overlay slid across it between the
+	 * frames. No vector carries it, and any blend tears the white text into lines that crawl over a dark shirt (console
+	 * p20, captures of the prompt). Take the newer frame's spot: the prompt jumps whole to where it is now (trying the
+	 * motion of the surfaces around instead found false matches inside the text and tore it more, bench) */
+	bool overlay = !consistent && !locked && !carried && c_ok && p_ok && length(mh) < 24.0 && maxc(abs(cs - ps)) > 0.35;
 	if (locked) consistent = false;
 #define VF_SKIP && !consistent
 #else
@@ -191,6 +197,7 @@ void main() {
 	}
 #ifdef VECTORS_FIRST
 	if (carried) res = carriedc;
+	else if (overlay) res = cs;
 	else if (locked) res = (c0 + p0) * 0.5;
 	/* one of the two samples is off the screen (the road arriving from the bottom edge under a followed car): the vector there
 	 * is the road's and leads onto the car and its shadow, which sit still on screen - if both real frames agree at this spot,

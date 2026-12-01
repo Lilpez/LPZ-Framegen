@@ -849,11 +849,13 @@ int main(void) {
        * take 10 captures 3 s apart, and switch back to Balanced. Not saved to the config. Off with captura_auto=0, and skipped
        * when capture crashed the game last time (crash marker of kind 5) */
       { static int auto_caps;
-        if (g_has_cap && g_auto_cap && g_dev_phase == 0 && g_guard_msg != 5 && s.stage == 5 && !g_vg_hold && !g_menu_open &&
-            (s.pipe_kind == 9 || s.pipe_kind == 10) && t - t_vg_on >= 90) {
+        if (g_cap_key == 1 && g_dev_phase != 0) { g_cap_key = 2; notify("LPZ Framegen dev: already captured this session"); }
+        if (g_has_cap && g_dev_phase == 0 && g_guard_msg != 5 && s.stage == 5 && !g_vg_hold && !g_menu_open &&
+            (s.pipe_kind == 9 || s.pipe_kind == 10) && ((g_auto_cap && t - t_vg_on >= 90) || g_cap_key == 1)) {
+          if (g_cap_key == 1) g_cap_key = 2;
           g_dev_phase = 1; g_dev_modo = g_set.modo; g_set.modo = 4;
           fprintf(f, "t=%d captura automatica: comeco\n", t);
-          notify("LPZ Framegen dev: capturing for 30 s - spin the camera around your character");
+          notify("LPZ Framegen dev: capturing for 30 s - keep doing what you were doing");
         }
         if (s.pipe_kind == 5 && s.stage == 5 && !g_vg_hold && auto_caps < 10 && t % 3 == 0) {
           auto_caps++;

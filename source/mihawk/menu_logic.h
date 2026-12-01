@@ -106,6 +106,7 @@ static int g_auto_cap = 0;     /* "captura_auto=1": automatic capture once per s
 #endif
 static int g_blind_on = 1, g_blind;   /* blind A/B (BLIND_AB builds): "teste_cego=0" turns it off; g_blind = this session is one */
 static int g_dev_phase, g_dev_modo;   /* automatic capture: 0 waiting, 1 capturing, 2 done; mode to go back to */
+static int g_cap_key;            /* DEV_CAPKEY: L1+R1+Up held 400 ms asks for the capture burst (1 asked, 2 started) */
 static int g_modo_saved = 0, g_fluxo_saved = 0;        /* modo/fluxo gravados: so depois de 10 s rodando sem problema */
 
 #define CFG_PATH "/data/lpz/config.txt"
@@ -261,6 +262,10 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   else g_hold_menu_ms = 0;
   if ((b & cf) == cf) { if (!g_hold_fg_ms) g_hold_fg_ms = now_ms; }
   else g_hold_fg_ms = 0;
+#ifdef DEV_CAPKEY
+  { static uint64_t hold; const uint32_t ck = BT_L1 | BT_R1 | BT_UP;
+    if ((b & ck) == ck) { if (!hold) hold = now_ms; if (now_ms - hold >= 400 && !g_cap_key) g_cap_key = 1; } else hold = 0; }
+#endif
   if (!(b & (cm | cf))) g_combo_fired = 0;
   if (!g_combo_fired && g_hold_menu_ms && now_ms - g_hold_menu_ms >= 400) {
     g_combo_fired = 1; g_menu_open = !g_menu_open; g_msg[0] = 0; g_page = 0; g_sel = 0;

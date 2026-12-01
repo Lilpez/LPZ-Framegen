@@ -13,6 +13,7 @@ c() { # nome spv bindings push spec
   python3 ../shaders/disasm2bin.py out/$1.txt out/$1.bin > /dev/null
   RADVC_CACHE=out/$1.cache python3 ../shaders/radvc.py $2 $3 $4 "$5" > /dev/null 2>&1
   printf "%-14s %6s bytes  scratch=%s lds=%s\n" $1 $(stat -c %s out/$1.bin) $(grep -c 'scratch_' out/$1.txt) $(grep -c ' ds_' out/$1.txt)
+  python3 ../shaders/stats.py out/$1.txt || true   # registers, waves, texture reads (warns above 80 VGPRs)
 }
 # the v1.2 Guard chain (no projection passes): clear, ext, the 8x8 block mask (3 passes), Guard, motion blur, savedp.
 # Bindings and push size as in source/lsfg/mklsfg.py EXTRA.

@@ -763,8 +763,9 @@ static void gpu_time_report(FILE *f) {
   if (!g_ts_n) return;
   /* relogio: assume 100 MHz; confere pelo intervalo entre quadros (deveria dar ~33,3 ms) */
   double per = g_ts_per_n ? (double)g_ts_per_sum / g_ts_per_n / 100000.0 : 0;
-  fprintf(f, "GPU nossa lista: media %.2f ms, max %.2f ms, parte com vetores (+contador) %.2f ms (%lu quadros; intervalo entre quadros %.1f ms a 100 MHz)\n",
-          g_ts_sum / (double)g_ts_n / 100000.0, g_ts_max / 100000.0, g_ts_cmp_sum / (double)g_ts_n / 100000.0, g_ts_n, per);
+  fprintf(f, "GPU nossa lista: media %.2f ms, max %.2f ms, parte com vetores (+contador) %.2f ms (%lu quadros; intervalo entre quadros %.1f ms a 100 MHz) fx=%#x menu=%d fg=%d\n",
+          g_ts_sum / (double)g_ts_n / 100000.0, g_ts_max / 100000.0, g_ts_cmp_sum / (double)g_ts_n / 100000.0, g_ts_n, per,
+          FXWORD(), g_menu_open, g_set.fg);   /* the Guard options and menu state when this 10 s report was written */
   fprintf(f, "perfil (passe:grupos=ms):");
   for (int a = 0; a < g_prof_n; a++) {
     const struct lp_pass *p = &g_lp->passes[g_prof_pass[a]];
@@ -998,6 +999,17 @@ int main(void) {
         if (s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && (q & 1) == 0) gpu_time_sample(pid, &s);
       }
       if (t % 10 == 9) gpu_time_report(f);
+#ifdef DEV_CYCLE
+      /* dev builds: real console GPU cost of each Guard preset in one session. Every 30 s, right after a GPU report (so each
+       * 10 s report covers one preset only), the next of Sharp / Performance / Balanced; blur off. Not saved: the saved
+       * preset stays what it was (settings_load reapplies it). tools/lpzcheck.py groups the GPU lines by their fx= tag */
+      { static const uint32_t CYC[] = {0x43, 0x31, 0x17}; static int ci = -1, t0 = -1;
+        if (s.stage == 5 && !g_vg_hold && !g_menu_open && g_set.fg && !g_hdr_now && t % 10 == 9) {
+          if (t0 < 0) t0 = t;
+          if ((t - t0) % 30 == 0) { ci = (ci + 1) % 3; g_set.fx = (int)CYC[ci]; g_set.blur = 0; ui_push(pid);
+                                    fprintf(f, "t=%d ciclo de preset (DEV_CYCLE): fx=%#x\n", t, CYC[ci]); }
+        } }
+#endif
       if (t % 5 == 2) enforce_needs(pid, f, s.calls);   /* outro patch mexeu em resolucao / motion blur? devolve */
       {   /* rasgo na tela: o jogo pode pedir troca sem vsync; a rotina no jogo troca por vsync (arquivo /data/lpz/sem_vsync desliga) */
         static uint32_t last_fm = 0xffffffffu, last_fv = 0xffffffffu;

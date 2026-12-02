@@ -20,6 +20,8 @@
 #define BT_CROSS 0x4000u
 #define BT_SQUARE 0x8000u
 #define BT_OPTIONS 0x8u
+#define BT_L3 0x2u
+#define BT_R3 0x4u
 #define BT_TOUCH 0x100000u
 
 struct combo { uint32_t mask; const char *name; };
@@ -31,6 +33,8 @@ static const struct combo COMBOS[] = {
   {BT_L1 | BT_R1 | BT_SQUARE, "L1+R1+Square"},
   {BT_L1 | BT_R1 | BT_TOUCH, "L1+R1+Touchpad"},
   {BT_L1 | BT_R1 | BT_OPTIONS, "L1+R1+Options"},
+  {BT_L3 | BT_R3 | BT_RIGHT, "L3+R3+Right"},   /* (v1.2.1) sem L1+R1: nao briga com atalhos de cheats que usam L1+R1 */
+  {BT_L3 | BT_R3 | BT_LEFT, "L3+R3+Left"},
 };
 #define NCOMBOS ((int)(sizeof COMBOS / sizeof COMBOS[0]))
 
@@ -123,7 +127,7 @@ static void settings_load(void) {
       if (!strncmp(l, "modo=mgvetores", 14)) old_mgv = 1;   /* PR test builds before v1.2: "vectors first" was its own mode; now the Sharp preset */
       if (!strncmp(l, "modo=", 5)) g_set.modo = old_mgv ? 7 : !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
       if (cfg_int(l, "fluxo", &v) && v >= 0 && v < NFLUXO) g_set.fluxo = v;
-      if (cfg_int(l, "res_pct", &v)) { int best = 0; for (int i = 0; i < NRES; i++) if (abs(RES_VAL[i] - v) < abs(RES_VAL[best] - v)) best = i; g_set.res = best; }
+      if (cfg_int(l, "res_pct", &v)) { if (v > 60) v = 60;   /* (v1.2.1) 65/67% da v1.1 crashavam o jogo */ int best = 0; for (int i = 0; i < NRES; i++) if (abs(RES_VAL[i] - v) < abs(RES_VAL[best] - v)) best = i; g_set.res = best; }
       if (cfg_int(l, "lista_ib", &v)) g_ib = v != 0;
       if (cfg_int(l, "captura_auto", &v)) g_auto_cap = v != 0;
       if (cfg_int(l, "hdr_mode", &v)) g_hdr_opt = v != 0;   /* (a chave antiga "hdr" e ignorada) */
@@ -142,6 +146,7 @@ static void settings_load(void) {
     }
     fclose(c);
   }
+  if (g_set.modo == 0) g_set.modo = 7;   /* (v1.2.1) "MihawkGen sem Guard" nao e mais oferecido: quem ficou preso nele (protecao da v1.2) volta ao padrao */
   if (!g_has_lsfg && g_set.modo != 0 && g_set.modo != 7 && !(g_set.modo == 4 && g_has_cap)) g_set.modo = 7;   /* sem Lossless: MihawkGen + Guard */
 #ifdef NO_LSFG
   if (g_set.modo != 0 && g_set.modo != 7 && !(g_set.modo == 6 && g_has_lsfg) && !(g_set.modo == 4 && g_has_cap)) g_set.modo = 7;
@@ -255,7 +260,7 @@ static void ui_build(void) {
     case AV_FPS: h1 = "Shows the frame rate in the corner."; break;
     case AV_VIG: h1 = "The dark screen edges when driving/aiming."; h2 = "Off removes them. Needs a game restart."; break;
     case AV_HDR: h1 = "With PS5 HDR on: 60 FPS, fewer fixes."; h2 = "Turn PS5 HDR off for the best image."; break;
-    case AV_CMENU: h1 = "Hold these buttons to open this menu."; break;
+    case AV_CMENU: h1 = "Hold these buttons to open this menu."; h2 = "L3+R3 options avoid L1+R1 (cheat codes)."; break;
     case AV_GFX: h1 = "Lighter shadows and fog: smoother 60 FPS."; h2 = "Turn off if another patch sets graphics."; break;
     case AV_BACK: h1 = "Back to the main page."; break;
     }
@@ -269,7 +274,7 @@ static void ui_build(void) {
 
 /* ---- menu bonito: a vista (linhas do painel) a partir do estado do menu */
 #ifndef LPZ_VERSION
-#define LPZ_VERSION "v1.2"
+#define LPZ_VERSION "v1.2.1"
 #endif
 #include "menu_draw.h"
 static const char *combo_pretty(int i) {   /* "L1+R1+Right" -> "L1 + R1 + Right" */
@@ -344,6 +349,43 @@ static void ui_push(pid_t pid) {
   kernel_proc_copyin(pid, g_ui, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, ui), sizeof g_ui);
 }
 
+/* muda o item 'sel' da pagina 'page' (botao: BT_RIGHT, BT_LEFT ou BT_CROSS). Usado pelo controle e pela pagina web. */
+static void menu_change(int page, int sel, uint32_t pressed) {
+  int d = (pressed & BT_RIGHT) ? 1 : (pressed & BT_LEFT) ? -1 : (pressed & BT_CROSS) ? 1 : 0;
+  if (!d) return;
+  g_msg[0] = 0;
+  if (!page) switch (sel) {
+  case IT_FG: g_set.fg = !g_set.fg; break;
+  case IT_GEN:
+    if (!lossless_ready()) snprintf(g_msg, sizeof g_msg, "  Lossless needs your Lossless Scaling files");
+    else { g_set.modo = g_set.modo == 6 ? 7 : 6; snprintf(g_msg, sizeof g_msg, "  Generator changes when the menu closes"); }
+    break;
+  case IT_PRESET: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: Performance only");
+    else { int i = g_set.preset; do i = (i + NPRESET + d) % NPRESET; while (i == PRESET_CUSTOM); preset_apply(i); } break;
+  case IT_BLUR: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: motion blur needs SDR"); else g_set.blur = (g_set.blur + 4 + d) % 4; break;
+  case IT_REPORT: if ((pressed & BT_CROSS) && !g_report_req) { g_report_req = 1; snprintf(g_msg, sizeof g_msg, "  Sending the log..."); } break;
+  case IT_ADV: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = 1; g_sel = 0; } break;
+  case IT_CLOSE: if (pressed & BT_CROSS) { g_menu_open = 0; settings_save(); } break;
+  } else switch (sel) {
+  case AV_RES: g_set.res = RES_VAL[g_set.res] == 50 ? 2 : 0;   /* 60% <-> 50% */
+    if (g_set.res != g_res_boot) snprintf(g_msg, sizeof g_msg, "  Resolution applies after game restart");
+    break;
+  case AV_SHARP: g_set.sharp = (g_set.sharp + NSHARP + d) % NSHARP; break;
+  case AV_FILA: g_set.fila = g_set.fila == 2 ? 3 : 2; break;
+  case AV_FPS: g_set.fps = !g_set.fps; break;
+  case AV_VIG: g_no_vig = !g_no_vig; if (g_no_vig != g_vig_boot) snprintf(g_msg, sizeof g_msg, "  Vignette applies after game restart"); break;
+  case AV_HDR: g_hdr_opt = !g_hdr_opt; snprintf(g_msg, sizeof g_msg, "  HDR option applies after game restart"); break;
+  case AV_CMENU: g_set.c_menu = (g_set.c_menu + NCOMBOS + d) % NCOMBOS;
+    /* (v1.2.1) o atalho de liga/desliga acompanha a familia do atalho do menu: com L3+R3 no menu, nenhum dos dois usa L1+R1 */
+    if (COMBOS[g_set.c_menu].mask & BT_L3) g_set.c_fg = (COMBOS[g_set.c_menu].mask & BT_RIGHT) ? 8 : 7;
+    else if (COMBOS[g_set.c_fg].mask & BT_L3 || g_set.c_fg == g_set.c_menu) g_set.c_fg = g_set.c_menu == 1 ? 0 : 1;
+    break;
+  case AV_GFX: g_set.gfx = !g_set.gfx; if (g_set.gfx != g_gfx_boot) snprintf(g_msg, sizeof g_msg, "  Graphics apply after game restart"); break;
+  case AV_BACK: if (pressed & (BT_CROSS | BT_LEFT)) { g_page = 0; g_sel = IT_ADV; } break;
+  }
+  if (g_set.preset != PRESET_CUSTOM && g_set.fx != PRESETS[g_set.preset].fx) g_set.preset = PRESET_CUSTOM;
+}
+
 /* ---- maquina do controle: chamada a cada ~10 ms com os botoes crus (antes da mascara) */
 static uint32_t g_prev_b;
 static uint64_t g_hold_menu_ms, g_hold_fg_ms, g_repeat_ms;
@@ -351,10 +393,12 @@ static int g_combo_fired;
 static void notify(const char *);
 static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   uint32_t cm = COMBOS[g_set.c_menu].mask, cf = COMBOS[g_set.c_fg].mask;
+  uint32_t cm2 = (cm & BT_L1) ? (BT_L3 | BT_R3 | BT_RIGHT) : 0;   /* (v1.2.1) segundo atalho do menu, sem L1+R1 */
+  static int seen; if (!seen && b && log) { seen = 1; fprintf(log, "controle: botoes chegando (%#x)\n", b); }   /* diagnostico: menu que nao abre */
   uint32_t pressed = b & ~g_prev_b;
   int changed = 0, live = 0;
   /* combinacoes: segurar 400 ms */
-  if ((b & cm) == cm) { if (!g_hold_menu_ms) g_hold_menu_ms = now_ms; }
+  if ((b & cm) == cm || (cm2 && (b & cm2) == cm2)) { if (!g_hold_menu_ms) g_hold_menu_ms = now_ms; }
   else g_hold_menu_ms = 0;
   if ((b & cf) == cf) { if (!g_hold_fg_ms) g_hold_fg_ms = now_ms; }
   else g_hold_fg_ms = 0;
@@ -362,7 +406,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   { static uint64_t hold; const uint32_t ck = BT_L1 | BT_R1 | BT_UP;
     if ((b & ck) == ck) { if (!hold) hold = now_ms; if (now_ms - hold >= 400 && !g_cap_key) g_cap_key = 1; } else hold = 0; }
 #endif
-  if (!(b & (cm | cf))) g_combo_fired = 0;
+  if (!(b & (cm | cf | cm2))) g_combo_fired = 0;
   if (!g_combo_fired && g_hold_menu_ms && now_ms - g_hold_menu_ms >= 400) {
     g_combo_fired = 1; g_menu_open = !g_menu_open; g_msg[0] = 0; g_page = 0; g_sel = 0;
     if (!g_menu_open) settings_save();
@@ -373,7 +417,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
     changed = live = 1;
     notify(g_set.fg ? "LPZ Framegen: frame generation ON" : "LPZ Framegen: frame generation OFF");
     if (log) fprintf(log, "atalho: frame gen %d\n", g_set.fg);
-  } else if (g_menu_open && !(b & (BT_L1 | BT_R1))) {
+  } else if (g_menu_open && !(b & (BT_L1 | BT_R1 | BT_L3 | BT_R3))) {   /* (com os botoes do atalho apertados, nao navega) */
     /* navegacao (com repeticao ao segurar cima/baixo) */
     uint32_t nav = pressed;
     if (b & (BT_UP | BT_DOWN)) {
@@ -384,35 +428,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
     if (nav & BT_UP) { do g_sel = (g_sel + nit - 1) % nit; while (item_hidden(g_page, g_sel)); changed = 1; }
     if (nav & BT_DOWN) { do g_sel = (g_sel + 1) % nit; while (item_hidden(g_page, g_sel)); changed = 1; }
     int d = (pressed & BT_RIGHT) ? 1 : (pressed & BT_LEFT) ? -1 : (pressed & BT_CROSS) ? 1 : 0;
-    if (d) {
-      changed = live = 1; g_msg[0] = 0;
-      if (!g_page) switch (g_sel) {
-      case IT_FG: g_set.fg = !g_set.fg; break;
-      case IT_GEN:
-        if (!lossless_ready()) snprintf(g_msg, sizeof g_msg, "  Lossless needs your Lossless Scaling files");
-        else { g_set.modo = g_set.modo == 6 ? 7 : 6; snprintf(g_msg, sizeof g_msg, "  Generator changes when the menu closes"); }
-        break;
-      case IT_PRESET: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: Performance only");
-        else { int i = g_set.preset; do i = (i + NPRESET + d) % NPRESET; while (i == PRESET_CUSTOM); preset_apply(i); } break;
-      case IT_BLUR: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: motion blur needs SDR"); else g_set.blur = (g_set.blur + 4 + d) % 4; break;
-      case IT_REPORT: if ((pressed & BT_CROSS) && !g_report_req) { g_report_req = 1; snprintf(g_msg, sizeof g_msg, "  Sending the log..."); } break;
-      case IT_ADV: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = 1; g_sel = 0; } break;
-      case IT_CLOSE: if (pressed & BT_CROSS) { g_menu_open = 0; settings_save(); } break;
-      } else switch (g_sel) {
-      case AV_RES: g_set.res = RES_VAL[g_set.res] == 50 ? 2 : 0;   /* 60% <-> 50% */
-        if (g_set.res != g_res_boot) snprintf(g_msg, sizeof g_msg, "  Resolution applies after game restart");
-        break;
-      case AV_SHARP: g_set.sharp = (g_set.sharp + NSHARP + d) % NSHARP; break;
-      case AV_FILA: g_set.fila = g_set.fila == 2 ? 3 : 2; break;
-      case AV_FPS: g_set.fps = !g_set.fps; break;
-      case AV_VIG: g_no_vig = !g_no_vig; if (g_no_vig != g_vig_boot) snprintf(g_msg, sizeof g_msg, "  Vignette applies after game restart"); break;
-      case AV_HDR: g_hdr_opt = !g_hdr_opt; snprintf(g_msg, sizeof g_msg, "  HDR option applies after game restart"); break;
-      case AV_CMENU: do g_set.c_menu = (g_set.c_menu + NCOMBOS + d) % NCOMBOS; while (g_set.c_menu == g_set.c_fg); break;
-      case AV_GFX: g_set.gfx = !g_set.gfx; if (g_set.gfx != g_gfx_boot) snprintf(g_msg, sizeof g_msg, "  Graphics apply after game restart"); break;
-      case AV_BACK: if (pressed & (BT_CROSS | BT_LEFT)) { g_page = 0; g_sel = IT_ADV; } break;
-      }
-      if (g_set.preset != PRESET_CUSTOM && g_set.fx != PRESETS[g_set.preset].fx) g_set.preset = PRESET_CUSTOM;
-    }
+    if (d) { changed = live = 1; menu_change(g_page, g_sel, pressed); }
     if (pressed & BT_CIRCLE) {                         /* O: na pagina avancada volta; na principal salva e fecha */
       if (g_page) { g_page = 0; g_sel = IT_ADV; changed = 1; }
       else { g_menu_open = 0; settings_save(); changed = live = 1; }

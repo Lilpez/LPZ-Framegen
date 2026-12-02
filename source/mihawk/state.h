@@ -2,10 +2,8 @@
 #pragma once
 #include <stdint.h>
 #define MH_STATE_ADDR 0xEBC7000ULL
-#define MH_BLOB_ADDR  0x936A600ULL        /* free bytes at the end of the game's code, up to the third-buffer routine at 0x936BC00.
-                                            * Was 0x9369800, but other game patches put code at 0x936A400..0x936A5FA (LPZ PR #12) */
+#define MH_BLOB_ADDR  0x936A600ULL   /* (v1.2.1) era 0x9369800: o VI Patch poe codigo em 0x936A400..0x936A5FA (PR #12/#25). Vai ate a rotina do 3o buffer (0x936BC00) */
 #define MH_BLOB_MAX   0x1600ULL
-#define MH_CAVE_STATE (0x400000ULL + 0xE7C6F80)   /* boot3's third-buffer record (mkcave3.py STATE); was 0xE7C7F00 */
 #define MH_MAGIC      0x38304C4F4E454D4DULL /* "MMENOL08" */
 #define MH_FMT_ADDR   (0x400000ULL + 0xE7BBA94)
 #define MH_OFF_STREAM 0x70000ULL            /* igual a MP_OFF_STREAM do pipe.h */
@@ -32,8 +30,8 @@ struct mh_state {
   uint32_t copy_seq, copy_done;
   int32_t gen_idx, wait_rc;              /* indice do 3o buffer de tela */
   uint64_t fn_wait, skip_wait;           /* sceAgcDriverWaitUntilSafeForRendering */
-  uint64_t fn_fliprate; int32_t rate_set, rc_rate, rc_rate_back, rate_tick;   /* sceVideoOutSetFlipRate; rate_set counts the calls */
-  int32_t rate_fix, held_run;            /* 60 Hz set again after the game went back to 30 Hz; frames held back in a row */
+  uint64_t fn_fliprate; int32_t rate_set, rc_rate, rc_rate_back, rate_tick;   /* sceVideoOutSetFlipRate; rate_set conta as chamadas */
+  int32_t rate_fix, held_run;            /* (v1.2.1, PR #25) 60 Hz de novo depois que o jogo voltou sozinho para 30 Hz; quadros segurados em seguida */
   /* contador de FPS na tela */
   uint32_t ov_on, ov_real10, ov_tela10, pad6;
   uint32_t slot_ov[8][3];                /* [slot][overlay j]: posicao (palavras) dos 3 parametros */

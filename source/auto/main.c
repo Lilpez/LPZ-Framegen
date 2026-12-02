@@ -95,26 +95,71 @@ static int another_launcher(void) {
   if (op > 0 && op != getpid() && ob && ob == boot_time() && now - ot >= 0 && now - ot < 15) return 1;
   heartbeat(); return 0;
 }
-static void nap(unsigned s) { while (s) { heartbeat(); unsigned k = s < 2 ? s : 2; sleep(k); s -= k; } }
+#include <time.h>
+#define NO_LSFG
+#include "../mihawk/state.h"
+#include "../mihawk/menu_logic.h"   /* o mesmo menu do jogo, para a pagina */
+#define WEB_IN_GAME 0
+#include "../mihawk/web_menu.h"   /* (v1.2.1) http://<IP do PS5>:7979 com o jogo fechado: grava no config */
+#include "update_check.h"   /* (v1.2.1) aviso de versao nova (so avisa) */
+static void web_before(void) {
+  settings_load(); g_has_lsfg = access("/data/lpz/lossless.pack", R_OK) == 0;
+  FILE *f = fopen("/data/lpz/id.txt", "r"); if (f) { if (fgets(g_player_id, sizeof g_player_id, f)) g_player_id[strcspn(g_player_id, "\r\n")] = 0; fclose(f); }
+}
+static void web_after(void) {
+  if (g_report_req) { g_report_req = 0; snprintf(g_msg, sizeof g_msg, "  Reports are sent while the game runs"); }
+  g_modo_saved = g_set.modo; settings_save();
+}
+/* (v1.2.1) primeira vez de uma versao nova: arquivos antigos de teste/diagnostico em /data/lpz mudam o comportamento
+ * (sem vsync, Guard parado em HDR, gravacoes...) e o config de versoes antigas pode ter valores que quebram (65/67%,
+ * "MihawkGen sem Guard", etapa de vetores de teste). Apaga os arquivos de teste e regrava o config ja corrigido. */
+static void upgrade_clean(void) {
+  char v[32] = ""; FILE *f = fopen("/data/lpz/version.txt", "r");
+  if (f) { if (fgets(v, sizeof v, f)) v[strcspn(v, "\r\n")] = 0; fclose(f); }
+  if (!strcmp(v, LPZ_VERSION)) return;
+  static const char *const junk[] = {"/data/lpz/sem_vsync", "/data/lpz/hdr_sem_guard", "/data/lpz/quadro_extra", "/data/lpz/gravar",
+    "/data/lpz/capturar", "/data/lpz/diag_texturas", "/data/lpz/ib_em_teste", "/data/lpz/modo_em_teste", "/data/lpz/update.txt"};
+  int n = 0; for (size_t i = 0; i < sizeof junk / sizeof junk[0]; i++) if (!remove(junk[i])) n++;
+  if (!access("/data/lpz/config.txt", F_OK)) {
+    settings_load();                                   /* (ja corrige: resolucao ate 60%, modo sem Guard -> padrao) */
+    g_ib = 0; g_vg_stage = 2; g_hdr_guard = 1; g_set.fluxo = 0;
+    g_modo_saved = g_set.modo; g_fluxo_saved = 0; settings_save();
+  }
+  f = fopen("/data/lpz/version.txt", "w"); if (f) { fprintf(f, "%s\n", LPZ_VERSION); fclose(f); }
+  char line[120]; snprintf(line, sizeof line, "atualizado de %s para %s: %d arquivos de teste apagados, config revisado", v[0] ? v : "versao antiga", LPZ_VERSION, n); logf2(line);
+}
+static int g_web_want = 1;   /* a porta fica com o injetor enquanto ele roda */
+static void idle(int secs) {   /* espera atendendo a pagina */
+  time_t end = time(NULL) + secs;
+  for (;;) { time_t now = time(NULL); if (now >= end) return;
+    heartbeat();
+    if (g_web_want && g_web < 0) web_open();
+    if (g_web >= 0) web_poll(1000); else sleep(1); }
+}
 int main(void) {
   mkdir("/data/lpz", 0777);
   if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
   g_log = fopen("/data/lpz/auto.txt", "w");
   logf2("lpz framegen auto " LPZ_VERSION ": residente");
+  upgrade_clean();
   /* o que a frame gen precisa do jogo FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
    * ele pode destravar o FPS (o padrao dele e fps=60) e brigar com as mesmas correcoes: avisa. */
   if (unlocker_running()) { logf2("aviso: FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ Framegen: the FPS Unlocker is not needed - remove it from autoload"); }
-  notify("LPZ Framegen " LPZ_VERSION ": automatic frame generation active");
+  web_open();
+  { char ip[32] = "", m[160]; for (int i = 0; i < 10 && !web_ip(ip, sizeof ip); i++) sleep(1);   /* (a rede pode demorar no boot) */
+    if (ip[0]) snprintf(m, sizeof m, "LPZ Framegen: active. Settings: http://%s:%d", ip, WEB_PORT); else snprintf(m, sizeof m, "LPZ Framegen: automatic frame generation active");
+    notify(m); }
+  update_check_start();
   for (int ciclo = 1; ; ciclo++) {
     char line[160];
     /* 1. sem jogo: dispara o boot3 (ele espera o jogo para sempre) */
-    while (find_game() > 0) nap(2);              /* (se ligou com o jogo aberto, espera ele fechar) */
+    while (find_game() > 0) idle(2);              /* (se ligou com o jogo aberto, espera ele fechar) */
     int r = launch(elf_boot3, elf_boot3_end);
     snprintf(line, sizeof line, "ciclo %d: boot3 disparado rc=%d", ciclo, r); logf2(line);
-    if (r) { nap(10); continue; }
+    if (r) { idle(10); continue; }
     /* 2. espera o jogo abrir e o 3o buffer ser registrado */
     pid_t pid = -1;
-    for (;;) { pid = find_game(); if (pid > 0) break; nap(1); }
+    for (;;) { pid = find_game(); if (pid > 0) break; idle(1); }
     int ok = 0;
     /* rede de seguranca: o boot3 congela o jogo (SIGSTOP) para aplicar as correcoes; se ele cair no meio, o jogo
      * ficaria parado para sempre. Nos primeiros 30 s, manda SIGCONT a cada segundo (sem efeito se ja esta rodando). */
@@ -124,14 +169,15 @@ int main(void) {
       uint32_t st = third_buffer_state(pid);
       if (st == 2) { ok = 1; break; }
       if (st == 3) { hdr = 1; break; }
-      nap(1);
+      idle(1);
     }
     snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d hdr=%d", ciclo, pid, ok, hdr); logf2(line);
     if (hdr) {
       notify("LPZ Framegen: off because HDR is on and HDR mode is Off. Turn HDR off in the PS5 settings, or set hdr_mode=1 in /data/lpz/config.txt");
     } else if (ok) {
-      nap(8);                                     /* deixa a abertura assentar */
+      idle(8);                                     /* deixa a abertura assentar */
       if (find_game() == pid) {
+        g_web_want = 0; web_close();               /* a pagina passa para o injetor (muda na hora) */
         r = launch(elf_mihawk, elf_mihawk_end);
         snprintf(line, sizeof line, "ciclo %d: frame gen disparada rc=%d", ciclo, r); logf2(line);
       }
@@ -139,9 +185,10 @@ int main(void) {
       notify("LPZ Framegen: third buffer missing, frame generation not started");
     }
     /* 3. espera o jogo fechar */
-    while (find_game() == pid) nap(2);
+    while (find_game() == pid) idle(2);
     snprintf(line, sizeof line, "ciclo %d: jogo fechou", ciclo); logf2(line);
-    nap(2);
+    g_web_want = 1;
+    idle(2);
   }
   return 0;
 }

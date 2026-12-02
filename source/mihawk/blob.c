@@ -152,7 +152,7 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
       if (s->mode == 1) mh_snapshot(s, idx);
       else {
         int late = 0;                               /* o jogo atrasou: dois quadros gerados em vez de um */
-        uint32_t held = 0;                          /* how long the queue limiter held this frame back */
+        uint32_t held = 0;                          /* quanto o limitador de fila segurou este quadro */
         if (s->fn_flipstatus) {                     /* diagnostico de ritmo + limitador de fila */
           uint64_t st[16]; for (int q = 0; q < 16; q++) st[q] = 0;
           uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
@@ -185,16 +185,14 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
           held = waited;
         }
         int want = 1;   /* 30/11: sempre 60 Hz enquanto roda (trocar para 30 Hz na pausa da frame gen mudava o modo de video: tela preta) */
-        /* the game can set 30 Hz again by itself (a mission, a menu, changing subtitles; console p20 after 55 min): every pair
-         * of our flips then shows for 4 refreshes, the queue stays full and the limiter holds the game at 15 fps until the next
-         * mode switch. 60 Hz is set again when the limiter had to hold 4 frames in a row back for a quarter of a game frame
-         * or more (at 30 Hz it holds every frame ~21 ms; a normal run waits 0-0.5 ms with an occasional longer wait), and
-         * every 300 frames anyway */
+        /* (v1.2.1, do PR #25) o jogo pode voltar sozinho para 30 Hz (missao, menu, legendas): cada par dos nossos quadros fica 4
+         * atualizacoes na tela e o limitador segura o jogo em 15 fps. Com frame gen ligada, pede 60 Hz de novo quando o limitador
+         * segurou 4 quadros seguidos por 8 ms ou mais, e a cada 300 quadros de qualquer jeito */
         /* (console p22: a GPU-heavy scene also makes the limiter wait 10-16 ms, and 4 frames at 8 ms fired ~100 times in 90 s.
          * At 30 Hz every frame waits ~21 ms: now 8 frames in a row of 15 ms or more, and at most once per 60 frames) */
         s->held_run = held >= 15000 ? s->held_run + 1 : 0;
         ++s->rate_tick;
-        if (s->fn_fliprate && (s->rate_mode != want || (s->held_run >= 8 && s->rate_tick >= 60) || s->rate_tick >= 300)) {
+        if (s->fn_fliprate && (s->rate_mode != want || (want == 1 && ((s->held_run >= 8 && s->rate_tick >= 60) || s->rate_tick >= 300)))) {
           s->rc_rate = ((fn_rate_t)s->fn_fliprate)(handle, want == 1 ? 0 : 1);
           if (s->rate_mode == want && s->held_run >= 8) { s->rate_fix++; s->held_run = 0; }
           s->rate_mode = want; s->rate_set++; s->rate_tick = 0;

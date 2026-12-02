@@ -15,6 +15,19 @@ Built and tested against one title so far: **PPSA38500**. Two frame generators a
 
 On top of either one, **Guard** uses the game's own motion vectors and depth to fix what the generator gets wrong: the character's head and hair, subtitles copied by the generator, the dark band at the screen edge, and text that smears when it moves.
 
+## What's new in v1.2.1
+
+Fixes for what you reported on v1.2. Just replace the elf: LPZ cleans up old settings and test files by itself the first time it runs.
+
+1. **Character flicker on some consoles.** If the game closed in the first seconds after starting (quitting, rest mode), LPZ thought it had crashed and switched for good to *MihawkGen without Guard*, which has no character fix. Many reports were stuck there. That no longer happens, and anyone stuck there goes back to the normal mode.
+2. **Cleaner head in Performance.** Guard now checks the area around your character in the Performance preset too, so the edge of the head and hair stays clean when you spin the camera. Lossless users: build your pack again with the [LPZ Lossless Builder](https://lilpez.github.io/LPZ-Framegen/builder/) to get this.
+3. **Works next to other game patches.** LPZ moved to a memory area that VI-Patch, ps-patch-system and similar patches don't use, and checks that it's free before writing. If another patch is using it, LPZ tells you and leaves the game alone instead of crashing it. Feedback welcome.
+4. **Menu in your browser.** Open `http://<PS5 IP>:7979` on your phone or PC: it's the same menu as in the game, and changes apply right away. The IP shows in the first LPZ notification. Works with the game closed too.
+5. **Menu not opening.** **L3 + R3 + Right** (press both sticks) now also opens the menu, and new shortcut options without L1 + R1 avoid clashing with cheat menus. If the controller hook fails on your console, LPZ tells you to use the browser menu.
+6. **Crash at the splash screen** after picking 65% or 67% on v1.1: old settings above 60% are set back to 60%.
+7. **Stuck at 15 FPS** after some missions or menus: when the game switches the screen back to 30 Hz by itself, LPZ sets 60 Hz again.
+8. **New version notice.** LPZ checks GitHub once when it loads and tells you when a new version is out. It never downloads or installs anything.
+
 ## What's new in v1.2
 
 ### The three most requested
@@ -52,9 +65,9 @@ LPZ Framegen is a single file: `lpz_framegen.elf` (download it from the [latest 
 1. **Add it to PS5 Payload Manager** as a local payload and enable it for autoload. Put it **after** kstuff and elfldr in the autoload order.
 2. **Restart the console** (or load it once by hand), **then start the game.** Always start the game *after* LPZ Framegen is loaded.
 
-When frame generation starts you will see *"60 FPS on. Hold L1+R1+Right to open the menu"*.
+When frame generation starts you will see *"60 FPS on. Menu: hold L1+R1+Right (or L3+R3+Right), or open http://<PS5 IP>:7979"*.
 
-**Updating from v1.1?** Just replace the elf. Your old settings are read; the preset starts on *Performance*.
+**Updating?** Just replace the elf. Your settings are kept; values that break the game (65/67% resolution, leftover test files) are fixed automatically.
 
 ### What LPZ changes in the game
 
@@ -74,10 +87,12 @@ Each change is written only if the game code matches the expected bytes, so a di
 
 | Shortcut (hold) | Action |
 | --- | --- |
-| **L1 + R1 + Right** | Open / close the menu |
+| **L1 + R1 + Right** or **L3 + R3 + Right** | Open / close the menu |
 | **L1 + R1 + Left** | Turn frame generation on / off |
 
 Frame generation pauses while the menu is open and comes back when you close it.
+
+**Menu in the browser:** open `http://<PS5 IP>:7979` on a phone or PC on the same network. Same options as the in-game menu; changes apply right away while you play.
 
 ### Generator and preset
 
@@ -132,8 +147,8 @@ Nothing to set up: if HDR is on in the PS5 settings, LPZ just works in HDR and s
 
 ## Known issues
 
-- **The menu does not open** for some players. Reports point to OnionHEN loaded at startup, and to remapped controller buttons. Check that the shortcut is held for about half a second.
-- **Other game patches** that change resolution, FPS or motion blur can conflict and crash the game. Load LPZ without them, or turn those options off in the other patch.
+- **The menu does not open** for some players (remapped controller buttons, some firmwares). Try **L3 + R3 + Right**, or use the browser menu at `http://<PS5 IP>:7979`.
+- **Other game patches:** v1.2.1 no longer shares memory with VI-Patch and ps-patch-system, but patches that change resolution, FPS or motion blur can still conflict. Turn those options off in the other patch.
 - **50% resolution** shows visual glitches.
 - **Hair** can still look a little soft in motion; the game gives no motion vectors for it.
 - Firmware 9.60: generated frames may never reach the screen (not fixed yet).
@@ -156,11 +171,15 @@ Settings are saved in `/data/lpz/config.txt`. Logs are in `/data/lpz/*.txt`.
 | Frame generation never starting at 60% resolution | Fixed in v1.2 |
 | Game crashing above 60% resolution | Menu limited to 50% / 60% |
 | Screen tearing | Fixed in v1.2 (vsync forced) |
-| Menu not opening on some consoles | Investigating |
-| Working together with other game patches | Investigating |
+| Menu not opening on some consoles | v1.2.1: second shortcut (L3 + R3 + Right) and browser menu |
+| Working together with other game patches | v1.2.1: separate memory area, checked before use (feedback welcome) |
+| Character flicker in Performance | v1.2.1 |
 | Firmware 9.60 | Investigating |
 
 ## Changelog
+
+**v1.2.1**
+- See [What's new in v1.2.1](#whats-new-in-v121). Thanks to the authors of PR #12 and PR #25 for the memory-area findings and the 30 Hz fix.
 
 **v1.2**
 - See [What's new](#whats-new-in-v12).

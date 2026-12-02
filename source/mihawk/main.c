@@ -37,7 +37,7 @@ typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
 #ifndef LPZ_VERSION
-#define LPZ_VERSION "v1.2"
+#define LPZ_VERSION "v1.2.1"
 #endif
 static void notify(const char *msg) {
   char buf[512];
@@ -46,6 +46,11 @@ static void notify(const char *msg) {
   sceNotificationSend(0xFE, true, buf);
 }
 #include "menu_logic.h"
+#define WEB_IN_GAME 1
+#include "web_menu.h"   /* (v1.2.1) o menu no navegador: http://<IP do PS5>:7979, muda na hora */
+static pid_t g_web_pid;
+static void web_before(void) {}
+static void web_after(void) { settings_save(); apply_live(g_web_pid); ui_push(g_web_pid); }
 /* ---- v1.2: "Report a problem": manda o log unico (/data/lpz/LPZ_LOG.txt) para o desenvolvedor pelo ntfy.sh (HTTP simples,
  * anexo; so quando a pessoa aperta no menu). Devolve o codigo do report (0 = falhou). */
 #include <netdb.h>
@@ -68,7 +73,7 @@ static const char *report_topic(void) {
 static const char *report_topic(void) { return ""; }
 #endif
 #ifndef LPZ_VERSION
-#define LPZ_VERSION "v1.2"
+#define LPZ_VERSION "v1.2.1"
 #endif
 /* ID do jogador: 6 letras/numeros sorteados uma vez e guardados em /data/lpz/id.txt (sem relacao com conta ou console).
  * A pessoa ve no menu e passa para o desenvolvedor; o report leva o mesmo ID no titulo. */
@@ -842,12 +847,14 @@ int main(void) {
   if (!access(MODE_GUARD, F_OK)) {                     /* a ultima montagem de modo nao chegou aos 15 s: caiu */
     FILE *gm = fopen(MODE_GUARD, "r"); int bad = -1; if (gm) { if (fscanf(gm, "%d", &bad) != 1) bad = -1; fclose(gm); }
     remove(MODE_GUARD);
-    /* volta para o padrao testado (MihawkGen + Guard, preset Balanced); se foi ele que caiu, MihawkGen sem Guard */
-    if (bad == 9) g_set.modo = 0; else g_set.modo = 7;   /* (o preset - correcoes de imagem - nao muda) */
-    g_set.fluxo = 0; g_modo_saved = g_set.modo; g_fluxo_saved = 0; settings_save();
+    /* (v1.2.1) so volta quando quem caiu foi o Lossless: volta para o padrao (MihawkGen + Guard). Se foi o proprio padrao (tipo 9),
+     * quase sempre o jogo so foi fechado (ou o console dormiu) antes dos 15 s: fica como esta. Antes ia para "MihawkGen sem Guard"
+     * e ficava gravado para sempre (sem a correcao da personagem; visto em varios reports da v1.2). */
     g_guard_msg = bad;
-    notify(g_set.modo == 7 ? "LPZ Framegen: the last mode crashed the game - switched back to Balanced (MihawkGen + Guard)"
-                           : "LPZ Framegen: MihawkGen + Guard crashed the game - switched to MihawkGen (no Guard)");
+    if (bad != 9 && g_set.modo != 7) {
+      g_set.modo = 7; g_set.fluxo = 0; g_modo_saved = g_set.modo; g_fluxo_saved = 0; settings_save();
+      notify("LPZ Framegen: Lossless stopped early last time - switched back to MihawkGen");
+    }
   }
   fprintf(f, "pacote do Lossless (/data/lpz/lossless.pack): %s\n", g_pack_msg);
   pid_t pid = find_game(); fprintf(f, "lpz framegen mihawk " LPZ_VERSION " modo=%d pid=%d passes=%d kernels=%d total=%#llx\n", MODE, pid, MP_NPASSES, MP_NKERNELS, MP_OFF_TOTAL);
@@ -876,7 +883,7 @@ int main(void) {
   s.fila_max = g_set.fila; s.fg_on = g_set.fg;
   s.mask_c1 = COMBOS[g_set.c_menu].mask; s.mask_c2 = COMBOS[g_set.c_fg].mask;
   for (int i = 0; i < 2; i++) g_game[i] = kernel_proc_getlong(pid, BASE + 0xE3BEE20 + i * 32);
-  uint32_t gst[10]; kernel_proc_copyout(pid, MH_CAVE_STATE, gst, sizeof gst);
+  uint32_t gst[10]; kernel_proc_copyout(pid, BASE + 0xE7C6F80, gst, sizeof gst);
   g_gen = *(uint64_t *)&gst[2]; s.gen_idx = (int32_t)gst[1];
   fprintf(f, "3o buffer: estado=%u indice=%u va=%#lx; buffers nossos=%u (4o: indice %u, va %#lx)\n", gst[0], gst[1], g_gen,
           gst[9], gst[9] == 2 ? gst[1] + 1 : 0, gst[9] == 2 ? g_gen + 0x2000000 : 0);
@@ -905,6 +912,12 @@ int main(void) {
                 notify("LPZ Framegen: another game patch uses the same memory - remove it and restart the game"); return 1; } }
   /* monta tudo antes de tocar no jogo */
   if (kernel_proc_copyin(pid, &s, MH_STATE_ADDR, sizeof s)) { fprintf(f, "falha estado\n"); fclose(f); return 1; }
+  _Static_assert(sizeof BLOB <= MH_BLOB_MAX, "rotina grande demais");
+  { static uint8_t cur[sizeof BLOB]; int busy = 0;   /* (v1.2.1) area livre (zeros/int3) ou ja com a nossa rotina? senao outro patch esta la */
+    if (!kernel_proc_copyout(pid, MH_BLOB_ADDR, cur, sizeof cur) && memcmp(cur, BLOB, sizeof BLOB))
+      for (size_t i = 0; i < sizeof cur; i++) if (cur[i] != 0 && cur[i] != 0xcc) { busy = 1; break; }
+    if (busy) { fprintf(f, "area da rotina (%#llx) em uso por outro patch\n", (unsigned long long)MH_BLOB_ADDR); fclose(f);
+      notify("LPZ Framegen: another game patch uses the memory LPZ needs. Frame generation not started"); return 1; } }
   int rc = write_code(pid, MH_BLOB_ADDR, BLOB, sizeof BLOB);
   uint8_t chk[16]; kernel_proc_copyout(pid, MH_BLOB_ADDR, chk, 16);
   if (rc || memcmp(chk, BLOB, 16)) { fprintf(f, "falha blob\n"); fclose(f); notify("LPZ Framegen: injection failed"); return 1; }
@@ -920,6 +933,10 @@ int main(void) {
     pad_rc = write_code(pid, MH_PAD_GOT, &pad_mine, 8);
   }
   fprintf(f, "controle: scePadReadState=%#lx gancho rc=%d\n", pad_orig, pad_rc);
+  if (pad_rc != 0) { char ip[32], m[160];   /* (v1.2.1) sem gancho do controle o menu nao abre (visto no 7.00): manda para a pagina */
+    if (web_ip(ip, sizeof ip)) snprintf(m, sizeof m, "LPZ Framegen: controller shortcut not available here. Change settings at http://%s:%d", ip, WEB_PORT);
+    else snprintf(m, sizeof m, "LPZ Framegen: controller shortcut not available on this console");
+    notify(m); }
 #define RD() kernel_proc_copyout(pid, MH_STATE_ADDR, &s, sizeof s)
 #define SETI(field, val) do { int32_t _v = (val); kernel_proc_copyin(pid, &_v, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, field), 4); } while (0)
   int i;
@@ -981,7 +998,10 @@ int main(void) {
     }
   } else if (ok && MODE == 2) {
 #ifdef AUTO
-    { char hm[120]; snprintf(hm, sizeof hm, "LPZ Framegen: 60 FPS on. Hold %s to open the menu", COMBOS[g_set.c_menu].name); notify(hm); }
+    { char hm[160], ip[32]; g_web_pid = pid; web_open();
+      if (web_ip(ip, sizeof ip)) snprintf(hm, sizeof hm, "LPZ Framegen: 60 FPS on. Menu: hold %s%s, or open http://%s:%d", COMBOS[g_set.c_menu].name, (COMBOS[g_set.c_menu].mask & BT_L1) ? " (or L3+R3+Right)" : "", ip, WEB_PORT);
+      else snprintf(hm, sizeof hm, "LPZ Framegen: 60 FPS on. Hold %s to open the menu", COMBOS[g_set.c_menu].name);
+      notify(hm); }
 #else
     notify("LPZ Framegen: MihawkGen ON for 30 s");
 #endif
@@ -990,8 +1010,9 @@ int main(void) {
     /* modo automatico: ligada ate o jogo fechar (o jogo fechando libera tudo sozinho) */
     int t_switch = 0, t_vg_on = 0; uint64_t gen_switch = 0;
     for (int t = 0; ; t++) {
+      if (g_web < 0 && t % 2 == 0) web_open();       /* (o launcher solta a porta ao disparar o injetor) */
       for (int q = 0; q < 100; q++) {                /* controle: 100 leituras por segundo */
-        usleep(10000);
+        if (g_web >= 0) web_poll(10); else usleep(10000);   /* espera atendendo a pagina */
         uint32_t b = 0; kernel_proc_copyout(pid, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, pad_buttons), &b, 4);
         struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
         menu_tick(pid, b, (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000, f);
@@ -999,6 +1020,7 @@ int main(void) {
         if (s.stage == 5 && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && (q & 1) == 0) gpu_time_sample(pid, &s);
       }
       if (t % 10 == 9) gpu_time_report(f);
+      { static int32_t last_fix; if (s.rate_fix != last_fix) { fprintf(f, "t=%d o jogo voltou para 30 Hz: 60 Hz de novo (%d vezes)\n", t, s.rate_fix); last_fix = s.rate_fix; } }
 #ifdef DEV_CYCLE
       /* dev builds: real console GPU cost of each Guard preset in one session. Every 30 s, right after a GPU report (so each
        * 10 s report covers one preset only), the next of Sharp / Performance / Balanced; blur off. Not saved: the saved
@@ -1085,7 +1107,10 @@ int main(void) {
         if (ext_scan(pid, f) && ext_ready() && ext_fits(LP_PIPES[s.pipe_kind - 1])) {
           int r = (g_ext_addr[0] != a0 || g_ext_addr[1] != a1 || g_ext_addr[2] != a2) ? lsfg_rebuild(pid, f, &s) : 1;
           if (r) { g_vg_hold = 0; apply_live(pid); t_vg_on = t; fprintf(f, "t=%d vetores do jogo prontos: frame gen ligada\n", t);
-                   { char hm[120]; snprintf(hm, sizeof hm, "LPZ Framegen: 60 FPS on. Hold %s to open the menu", COMBOS[g_set.c_menu].name); notify(hm); } }
+                   { char hm[160], ip[32]; g_web_pid = pid; web_open();
+      if (web_ip(ip, sizeof ip)) snprintf(hm, sizeof hm, "LPZ Framegen: 60 FPS on. Menu: hold %s%s, or open http://%s:%d", COMBOS[g_set.c_menu].name, (COMBOS[g_set.c_menu].mask & BT_L1) ? " (or L3+R3+Right)" : "", ip, WEB_PORT);
+      else snprintf(hm, sizeof hm, "LPZ Framegen: 60 FPS on. Hold %s to open the menu", COMBOS[g_set.c_menu].name);
+      notify(hm); } }
         }
         RD();
       }

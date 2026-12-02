@@ -83,10 +83,10 @@ cd "$ROOT/source/boot3"
 CLANG=clang OBJCOPY=llvm-objcopy "$PY" -I -B mkcave3.py > /dev/null      # third-buffer routine -> cave.h
 "${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" ${BOOT3_CFLAGS--DWAIT_FOREVER} -o "$OUT/lpz_boot3.elf" main.c "${PS5LIBS[@]}"
 
-# 6. launcher, embedding the two payloads -> the single release elf
+# 6. launcher, embedding the two payloads -> the single release elf (SceSsl + SceHttp2: the v1.2.1 new-version check)
 cd "$ROOT/source/auto"
 "${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" -DBOOT3_ELF="$(NP "$OUT/lpz_boot3.elf")" -DMIHAWK_ELF="$(NP "$OUT/lpz_mihawk.elf")" \
-    -o "$OUT/lpz_framegen.elf" main.c "${PS5LIBS[@]}"
+    -o "$OUT/lpz_framegen.elf" main.c "${PS5LIBS[@]}" -lSceSsl -lSceHttp2
 
 ls -l "$OUT"/lpz_*.elf
 sha256sum "$OUT/lpz_framegen.elf" 2>/dev/null || true

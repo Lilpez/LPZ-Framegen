@@ -181,7 +181,9 @@ void main() {
 	// ZONA DO CARRO (30/11, pedido do usuario): no centro-baixo da tela (onde ficam o carro que voce dirige, a sombra e o
 	// chao embaixo dele) a conferencia geral do Guard deixava uma linha dividida embaixo do carro; o gerador sozinho
 	// acerta ali. Nessa zona fica so a personagem (bloco acima); o resto e do gerador.
-	if (LEVE) return;   // Performance / sem vetores: a conferencia geral nao roda (fica o gerador)
+	// (v1.2.1) Performance: a conferencia geral roda SO nos blocos da personagem (limpa a borda da cabeca/cabelo ao girar a
+	// camera, como no Balanced); no resto da tela fica o gerador. Sem vetores (HDR) continua sem.
+	if (LEVE && (NOV || (mk & 1u) == 0u)) return;
 	if (ZONA && !VF && o.x > 960 && o.x < 2880 && o.y > 1188) return;
 	if ((mk & 4u) == 0u && !UNIF && !VF) return;   // longe de bordas (mascara): o pixel do gerador fica como esta
 	if (!VF) {

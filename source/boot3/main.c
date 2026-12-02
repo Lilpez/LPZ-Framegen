@@ -62,6 +62,11 @@ static pid_t find_game(void) {
     if (!sceKernelGetAppInfo(ki->ki_pid, &ai) && strstr(ai.title_id, "38500")) { found = ki->ki_pid; break; } }
   free(buf); return found;
 }
+static int read_weather_fix(void) {   /* (0004, danidomi) "weather_fix=0" no config deixa o clima para outro patch */
+  int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");
+  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "weather_fix=", 12)) v = atoi(l + 12); fclose(c); }
+  return v;
+}
 static int read_no_vignette(void) {
   int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");
   if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "no_vignette=", 12)) v = atoi(l + 12); fclose(c); }
@@ -72,6 +77,25 @@ static int read_hdr_opt(void) {   /* com o HDR do PS5 ligado, roda no modo HDR e
   if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "hdr_mode=", 9)) v = atoi(l + 9); fclose(c); }
   return v != 0;
 }
+#include <errno.h>
+#ifndef P_WEXIT
+#define P_WEXIT 0x02000   /* sys/proc.h: saindo */
+#endif
+#ifndef SZOMB
+#define SZOMB 5           /* sys/proc.h: zumbi */
+#endif
+static int game_leaving(pid_t pid) {   /* (0007/0008) o jogo esta fechando ou ja fechou: nao tocar nele */
+  if (pid <= 0) return 0;
+  static union { struct kinfo_proc ki; char raw[4096]; } u; size_t sz = sizeof u;
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  if (sysctl(mib, 4, &u, &sz, NULL, 0)) return errno == ESRCH;
+  if (sz < __builtin_offsetof(struct kinfo_proc, ki_stat) + 1) return 0;
+  return (u.ki.ki_flag & P_WEXIT) || u.ki.ki_stat == SZOMB;
+}
+static int lpz_copyin(pid_t pid, const void *b, intptr_t a, size_t n) { return game_leaving(pid) ? -1 : kernel_proc_copyin(pid, b, a, n); }
+static int lpz_copyout(pid_t pid, intptr_t a, void *b, size_t n) { return game_leaving(pid) ? -1 : kernel_proc_copyout(pid, a, b, n); }
+#define kernel_proc_copyin lpz_copyin
+#define kernel_proc_copyout lpz_copyout
 static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
   if (!kernel_proc_copyin(pid, buf, addr, len)) return 0;
   uint8_t probe;   /* process gone or address not mapped: do not touch its memory map */
@@ -150,6 +174,16 @@ static const struct fix_site WEATHER_FIX[] = {
   {0x14e742cu, 6, {0x44,0x0f,0xb7,0x4c,0xfe,0x10}, {0x41,0xb9,0xb5,0x00,0x00,0x00}},
   {0x14e7421u, 9, {0x48,0x8b,0x74,0xd6,0x08,0x48,0x8d,0x3c,0xbf}, {0x6b,0xc0,0x43,0x66,0x0f,0x1f,0x44,0x00,0x00}},
 };
+#ifdef LPZ_SKIP_INTRO
+/* (0028, so na build de teste: -DLPZ_SKIP_INTRO) pula o video do logo da Rockstar na abertura. "Skip intro logos" do
+ * VI-Patch (ZiZc3, github.com/ZiZc3/VI-Patch), mesmos bytes. Originais conferidos no eboot 01.002.001: 9 bytes livres
+ * (int3) e o jmp que a rotina passa a usar; se outro patch ja aplicou, fica como esta. */
+static const struct fix_site INTRO_FIX[] = {
+  {0x4477f43u, 9, {0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc}, {0xc7,0x47,0x08,0x01,0x00,0x00,0x00,0xeb,0x0f}},
+  {0x4477f50u, 16, {0xe9,0x4b,0xe8,0xff,0xff,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc},
+                   {0x81,0x7f,0x04,0xa4,0x5f,0x0e,0x05,0x75,0x02,0xeb,0xe8,0xe9,0x40,0xe8,0xff,0xff}},
+};
+#endif
 /* graficos para a frame gen (enderecos do jogo 01.002.001; so aplica se o original bater):
  *   motion blur desligado (o borrao estraga o quadro gerado), sombras e volumetricos mais leves (folga de GPU
  *   para a frame gen manter os 30 FPS do jogo). Achados publicados pelo FPS Unlocker (leomars32012-cyber). */
@@ -222,11 +256,12 @@ int main(void) {
 #else
   while (ms_now() - start < 600000) { pid = find_game(); if (pid > 0) break; usleep(1000); }
 #endif
-  if (pid <= 0) { fprintf(g_log, "o jogo nao abriu em 10 min\n"); fclose(g_log); notify("LPZ Framegen: timed out"); return 1; }
+  if (pid <= 0) { fprintf(g_log, "o jogo nao abriu em 10 min (o launcher dispara de novo)\n"); fclose(g_log); return 1; }   /* (0003) sem aviso: nao e erro */
   fprintf(g_log, "pid=%d achado em %ld ms\n", pid, ms_now() - start);
   int r = 0, tries = 0;
   int idle = 0;
   for (; tries < 5000; tries++) {                       /* ate ~5 s de tentativas */
+    if (game_leaving(pid)) { r = 0; break; }          /* (0008) o jogo fechou no meio */
     /* while the game is still being created (eboot not mapped yet) only LOOK at its memory: stopping and resuming a
      * process that is still loading, 1000 times a second, is the likeliest cause of the console hanging at game launch.
      * The process is frozen once, when its code is there and the patch can go in. */
@@ -239,9 +274,13 @@ int main(void) {
     usleep(1000);
   }
   fprintf(g_log, "resultado=%d tentativas=%d (sem congelar, esperando o eboot: %d)\n", r, tries, idle);
-  if (r != 0) { int frozen = !kill(pid, SIGSTOP);         /* correcoes do jogo (do desbloqueador) */
+  if (r != 0 && !game_leaving(pid)) { int frozen = !kill(pid, SIGSTOP);         /* correcoes do jogo (do desbloqueador) */
     apply_fix_group(pid, CLOSE_FIX, 1, "close_fix (fechar o jogo)");
-    apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");
+#ifdef LPZ_SKIP_INTRO
+    apply_fix_group(pid, INTRO_FIX, 2, "pular a intro (build de teste)");
+#endif
+    if (read_weather_fix()) apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");
+    else fprintf(g_log, "weather_fix: desligada (weather_fix=0 no config)\n");
     apply_fix_group(pid, MB_FIX, 2, "motion blur");
     if (read_no_vignette()) apply_fix_group(pid, VIG_FIX, 2, "vignette (bordas escuras)");
     else fprintf(g_log, "vignette: como o jogo vem (no_vignette=0)\n");

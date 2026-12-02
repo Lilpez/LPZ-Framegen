@@ -66,7 +66,7 @@ struct preset { const char *name, *d1, *d2; int fx, blur; };
 static const struct preset PRESETS[] = {
   {"Balanced",    "Best image: all fixes + motion blur.",  "Heavier. Needs SDR.",             23, 2},
   {"Performance", "Lightest: character + subtitle fix.",      "Recommended for most players.",   49, 0},
-  {"Custom",      "Changed by hand in the config file.",   "",                                -1, 0},
+  {"Custom",      "Your own mix, set in More settings:",   "image fixes, motion blur, sharpness.", -1, 0},   /* (0026) */
   /* fx 64 = Guard "vectors first": the game's motion vectors are used wherever the point they describe looks the same in
    * both real frames (the world under a moving camera, signs, road lines at night); elsewhere the Guard checks as usual.
    * Appended after Custom so the saved preset numbers stay the same */
@@ -107,7 +107,8 @@ static int g_cap_key;            /* DEV_CAPKEY: L1+R1+Up held 400 ms asks for th
 static int g_ib = 0;  /* desligado: no PS5 o INDIRECT_BUFFER vindo da lista do jogo travou a abertura */                                   /* lista por INDIRECT_BUFFER (lista_ib=0 desliga) */
 static int g_hdr_opt = 1, g_hdr_boot = 1;   /* "hdr=1": frame gen tambem com o jogo em HDR (experimental; o boot3 le ao abrir o jogo) */
 static int g_vig_boot = 1;   /* o que valia quando o jogo abriu (o boot3 aplica na abertura) */
-static int g_hdr_guard = 1, g_no_vig = 1;   /* em HDR fica o gerador puro (30/11: a textura de vetores do jogo chega com LIXO em HDR; "hdr_guard=1" so para teste); "no_vignette=0": vignette do jogo (o boot3 le) */
+static int g_hdr_guard = 1, g_no_vig = 1, g_weather = 1, g_weather_boot = 1, g_network = 1;   /* (0012) g_network: 0 = sem pagina e sem report */   /* (0004) g_weather: correcao de clima embutida */
+static int g_hdr_guard_dummy_0004;   /* em HDR fica o gerador puro (30/11: a textura de vetores do jogo chega com LIXO em HDR; "hdr_guard=1" so para teste); "no_vignette=0": vignette do jogo (o boot3 le) */
 static int g_hdr_now = 0;                   /* o jogo esta em HDR nesta sessao (o injetor preenche) */
 static int g_modo_saved = 0, g_fluxo_saved = 0;        /* modo/fluxo gravados: so depois de 10 s rodando sem problema */
 
@@ -133,6 +134,8 @@ static void settings_load(void) {
       if (cfg_int(l, "hdr_mode", &v)) g_hdr_opt = v != 0;   /* (a chave antiga "hdr" e ignorada) */
       if (cfg_int(l, "hdr_guard", &v)) g_hdr_guard = v != 0;
       if (cfg_int(l, "no_vignette", &v)) g_no_vig = v != 0;
+      if (cfg_int(l, "network", &v)) g_network = v != 0;   /* (0012, ideia da danidomi) */
+      if (cfg_int(l, "weather_fix", &v)) g_weather = v != 0;   /* (0004, danidomi) 0 = correcao de clima embutida desligada */
       if (cfg_int(l, "gfx_leve", &v)) g_set.gfx = v == 0;   /* gfx: 1 = como o jogo vem (padrao), 0 = sombras/volumetricos leves */
       if (cfg_int(l, "vg_etapa", &v)) g_vg_stage = v;
       if (cfg_int(l, "nitidez", &v) && v >= 0 && v < NSHARP) g_set.sharp = v;
@@ -154,14 +157,14 @@ static void settings_load(void) {
   if (old_mgv && !have_fx && !have_preset) { g_set.preset = 3; have_preset = 1; }   /* the Sharp preset (fx 67) */
   if (!have_preset) g_set.preset = preset_guess();
   if (g_set.preset != PRESET_CUSTOM) { int bl = g_set.blur, hb = have_blur; preset_apply(g_set.preset); if (hb) g_set.blur = bl; }
-  g_vig_boot = g_no_vig; g_hdr_boot = g_hdr_opt; g_res_boot = g_set.res; g_gfx_boot = g_set.gfx; g_modo_saved = g_set.modo; g_fluxo_saved = g_set.fluxo;
+  g_weather_boot = g_weather; g_vig_boot = g_no_vig; g_hdr_boot = g_hdr_opt; g_res_boot = g_set.res; g_gfx_boot = g_set.gfx; g_modo_saved = g_set.modo; g_fluxo_saved = g_set.fluxo;
   if (g_set.c_fg == g_set.c_menu) g_set.c_fg = (g_set.c_menu + 1) % NCOMBOS;
 }
 static void settings_save(void) {
   FILE *c = fopen(CFG_PATH, "w");
   if (c) {
-    fprintf(c, "frame_gen=%d\npreset_v3=%d\nguard_fx=%d\nmotion_blur=%d\nmodo=%s\nres_pct=%d\ngfx_leve=%d\nnitidez=%d\nfila_max=%d\nfps_na_tela=%d\natalho_menu=%d\natalho_fg=%d\nfluxo=%d\nlista_ib=%d\nvg_etapa=%d\nhdr_mode=%d\nhdr_guard=%d\nno_vignette=%d\n",
-            g_set.fg, g_set.preset, g_set.fx, g_set.blur, MODO_CFG[g_modo_saved], RES_VAL[g_set.res], !g_set.gfx, g_set.sharp, g_set.fila, g_set.fps, g_set.c_menu, g_set.c_fg, g_fluxo_saved, g_ib, g_vg_stage, g_hdr_opt, g_hdr_guard, g_no_vig);
+    fprintf(c, "frame_gen=%d\npreset_v3=%d\nguard_fx=%d\nmotion_blur=%d\nmodo=%s\nres_pct=%d\ngfx_leve=%d\nnitidez=%d\nfila_max=%d\nfps_na_tela=%d\natalho_menu=%d\natalho_fg=%d\nfluxo=%d\nlista_ib=%d\nvg_etapa=%d\nhdr_mode=%d\nhdr_guard=%d\nno_vignette=%d\nweather_fix=%d\nnetwork=%d\n",
+            g_set.fg, g_set.preset, g_set.fx, g_set.blur, MODO_CFG[g_modo_saved], RES_VAL[g_set.res], !g_set.gfx, g_set.sharp, g_set.fila, g_set.fps, g_set.c_menu, g_set.c_fg, g_fluxo_saved, g_ib, g_vg_stage, g_hdr_opt, g_hdr_guard, g_no_vig, g_weather, g_network);
     fclose(c);
   }
 }
@@ -194,19 +197,21 @@ static void ui_action(int row, int sel, const char *label) {
 }
 
 /* duas paginas: 0 = principal, 1 = mais ajustes. Cada item tem 2 linhas de explicacao no rodape (linhas 12 e 13). */
-enum { IT_FG, IT_GEN, IT_PRESET, IT_BLUR, IT_ADV, IT_REPORT, IT_CLOSE, NMAIN };
-enum { AV_RES, AV_SHARP, AV_FILA, AV_FPS, AV_GFX, AV_VIG, AV_HDR, AV_CMENU, AV_BACK, NADV };
+enum { IT_FG, IT_GEN, IT_PRESET, IT_ADV, IT_CLOSE, NMAIN };   /* (0025) Report e (0026) Motion blur foram para More settings */
+/* (0026) More settings: primeiro o que o Custom usa, depois o resto */
+enum { AV_FIX, AV_BLUR, AV_SHARP, AV_RES, AV_FILA, AV_FPS, AV_GFX, AV_VIG, AV_WEATHER, AV_HDR, AV_CMENU, AV_REPORT, AV_BACK, NADV };
 static const char *gen_name(void) { return g_set.modo == 7 ? "MihawkGen" : g_set.modo == 6 ? "Lossless" : MODO_NAME[g_set.modo]; }
 /* no menu: so 50% (com aviso de glitches) e 60% */
 static const char *BLUR_NAME[] = {"Off", "Low", "Medium", "High"};
 #define FX_PERF 49u   /* legenda + zona + sem conferencia geral */
+#define FX_FULL 23u   /* (0026) Image fixes "Full" = as do Balanced */
 #define FXWORD() (g_hdr_now ? (g_hdr_guard ? (0x40000000u | FX_PERF) : 0x80000000u) : ((uint32_t)g_set.fx | ((uint32_t)g_set.blur << 8)))   /* HDR: so Performance, sem vetores, sem blur; hdr_guard=0: gerador puro */
 static int g_menu_open, g_sel, g_page;
 static char g_player_id[12] = "------";   /* ID fixo deste console (aparece no menu e vai no report) */
 static int g_report_req;   /* "Report a problem" pedido no menu (o laco principal envia) */
 static int g_ovmenu, g_ov_ready, g_ov_dirty;   /* menu bonito (modos com Guard): ativo / imagem enviada / redesenhar */
 static char g_h1[64], g_h2[64]; static int g_hwarn;   /* explicacao do item selecionado (2 linhas) */
-static int item_hidden(int page, int i) { return (g_ovmenu && (page ? i == AV_BACK : i == IT_CLOSE)) || (!page && i == IT_BLUR && g_hdr_now) || (page && i == AV_HDR); }   /* HDR: funciona sozinho (so avisa); sem opcao no menu */   /* no painel, o rodape ja diz Close/Back */
+static int item_hidden(int page, int i) { return (g_ovmenu && (page ? i == AV_BACK : i == IT_CLOSE)) || (page && (i == AV_BLUR || i == AV_FIX) && g_hdr_now) || (page && i == AV_HDR); }   /* HDR: funciona sozinho (so avisa); sem opcao no menu */   /* no painel, o rodape ja diz Close/Back */
 static char g_msg[64];
 
 static void ui_build(void) {
@@ -218,7 +223,7 @@ static void ui_build(void) {
   g_ov_dirty = 1;
   char v[64]; const char *h1 = "", *h2 = "";
   ui_line(0, 5, g_page ? "  LPZ FRAMEGEN  >  More settings" : "  LPZ FRAMEGEN");
-  ui_line(1, 3, "  60 FPS pauses while this menu is open");
+  ui_line(1, 3, "  60 FPS keeps running behind this menu");
   if (!g_page) {
     const struct preset *pr = &PRESETS[g_set.preset];
     ui_item(3, g_sel == IT_FG, "Frame generation", g_set.fg ? "On" : "Off");
@@ -227,41 +232,44 @@ static void ui_build(void) {
     char d[64];
     snprintf(d, sizeof d, "     %s", pr->d1); ui_line(6, 6, d);
     snprintf(d, sizeof d, "     %s", pr->d2); ui_line(7, 6, d);
-    ui_item(8, g_sel == IT_BLUR, "Motion blur", g_hdr_now ? "Off (HDR)" : BLUR_NAME[g_set.blur]);
     ui_action(9, g_sel == IT_ADV, "More settings  >");
-    ui_action(10, g_sel == IT_REPORT, "Report a problem");
-    ui_action(11, g_sel == IT_CLOSE, "Save and close");
+    ui_action(10, g_sel == IT_CLOSE, "Save and close");
     switch (g_sel) {
     case IT_FG: h1 = "Turns 30 FPS into 60 FPS."; snprintf(v, sizeof v, "Quick on/off: hold %s", COMBOS[g_set.c_fg].name); h2 = v; break;
     case IT_GEN: h1 = "MihawkGen: built in, works for everyone.";
       h2 = lossless_ready() ? "Lossless: lighter on the console." : "Lossless: needs your Lossless Scaling files."; break;
-    case IT_PRESET: h1 = "Balanced: best image, heavier."; h2 = "Performance: lighter, fewer image fixes."; break;
-    case IT_BLUR: h1 = "Blurs moving scenery. Feels smoother."; h2 = "Your character and car always stay sharp."; break;
-    case IT_ADV: h1 = "Resolution, sharpness, lag, shortcuts."; break;
-    case IT_REPORT: h1 = "Sends the LPZ log to the developer."; { static char idl[48]; snprintf(idl, sizeof idl, "Your ID: %s  (tell it to the dev)", g_player_id); h2 = idl; } break;
+    case IT_PRESET: h1 = "Balanced: best image.  Performance: lighter."; h2 = "Custom: your own mix in More settings."; break;
+    case IT_ADV: h1 = "Custom mix, resolution, lag, FPS counter,"; h2 = "game tweaks and shortcuts."; break;
     case IT_CLOSE: h1 = "Saves your settings and closes this menu."; break;
     }
   } else {
     snprintf(v, sizeof v, "%d%%%s", RES_VAL[g_set.res], g_set.res != g_res_boot ? " (restart)" : "");
-    ui_item(3, g_sel == AV_RES, "Render resolution", v);
-    ui_item(4, g_sel == AV_SHARP, "Sharpness", SHARP_NAME[g_set.sharp]);
+    ui_item(1, g_sel == AV_FIX, "Image fixes", g_hdr_now ? "Light (HDR)" : g_set.fx == (int)FX_FULL ? "Full" : g_set.fx == (int)FX_PERF ? "Light" : "Custom");
+    ui_item(2, g_sel == AV_BLUR, "Motion blur", g_hdr_now ? "Off (HDR)" : BLUR_NAME[g_set.blur]);
+    ui_item(3, g_sel == AV_SHARP, "Sharpness", SHARP_NAME[g_set.sharp]);
+    ui_item(4, g_sel == AV_RES, "Render resolution", v);
     ui_item(5, g_sel == AV_FILA, "Input lag", g_set.fila == 3 ? "Smoother" : g_set.fila ? "Lower lag" : "Unlimited");
     ui_item(6, g_sel == AV_FPS, "FPS counter", g_set.fps ? "On" : "Off");
     if (0) ui_item(7, g_sel == AV_HDR, "HDR mode", g_hdr_opt ? (g_hdr_opt != g_hdr_boot ? "Experimental (restart)" : "Experimental") : (g_hdr_opt != g_hdr_boot ? "Off (restart)" : "Off"));
+    ui_item(9, g_sel == AV_WEATHER, "Built-in weather fix", g_weather ? (g_weather != g_weather_boot ? "On (restart)" : "On") : (g_weather != g_weather_boot ? "Off (restart)" : "Off"));
     ui_item(8, g_sel == AV_VIG, "Vignette", g_no_vig ? (g_no_vig != g_vig_boot ? "Off (restart)" : "Off") : (g_no_vig != g_vig_boot ? "On (restart)" : "On"));
-    ui_item(9, g_sel == AV_GFX, "Lighter graphics", g_set.gfx ? (g_set.gfx != g_gfx_boot ? "Off (restart)" : "Off") : (g_set.gfx != g_gfx_boot ? "On (restart)" : "On"));
+    ui_item(7, g_sel == AV_GFX, "Lighter graphics", g_set.gfx ? (g_set.gfx != g_gfx_boot ? "Off (restart)" : "Off") : (g_set.gfx != g_gfx_boot ? "On (restart)" : "On"));
     ui_item(10, g_sel == AV_CMENU, "Menu shortcut", COMBOS[g_set.c_menu].name);
-    ui_action(11, g_sel == AV_BACK, "<  Back");
+    ui_action(11, g_sel == AV_REPORT, "Report a problem");   /* (Back: botao O) */
     switch (g_sel) {
     case AV_RES: h1 = "Lower = lighter. Needs a game restart.";
       h2 = RES_VAL[g_set.res] <= 50 ? "WARNING: 50% is unstable, visual glitches." : "60% is the recommended value."; break;
+    case AV_FIX: h1 = "Full: all image fixes (heavier).  Light: character"; h2 = "+ subtitle only.  Changing it switches to Custom."; break;
+    case AV_BLUR: h1 = "Blurs moving scenery. Feels smoother."; h2 = "Changing it switches the preset to Custom."; break;
     case AV_SHARP: h1 = "Sharpens the image.  4 is the default."; break;
     case AV_FILA: h1 = "Lower lag: faster controls (default)."; h2 = "Smoother: steadier pacing, a bit more lag."; break;
     case AV_FPS: h1 = "Shows the frame rate in the corner."; break;
+    case AV_WEATHER: h1 = "Rain, storms, fog and seasons (Classic fix)."; h2 = "Off: use VI-Patch's Weather fix. Needs a game restart."; break;
     case AV_VIG: h1 = "The dark screen edges when driving/aiming."; h2 = "Off removes them. Needs a game restart."; break;
     case AV_HDR: h1 = "With PS5 HDR on: 60 FPS, fewer fixes."; h2 = "Turn PS5 HDR off for the best image."; break;
     case AV_CMENU: h1 = "Hold these buttons to open this menu."; h2 = "L3+R3 options avoid L1+R1 (cheat codes)."; break;
     case AV_GFX: h1 = "Lighter shadows and fog: smoother 60 FPS."; h2 = "Turn off if another patch sets graphics."; break;
+    case AV_REPORT: h1 = "Only if something went wrong: sends the LPZ log."; { static char idl[48]; snprintf(idl, sizeof idl, "Your ID: %s  (tell it to the dev)", g_player_id); h2 = idl; } break;
     case AV_BACK: h1 = "Back to the main page."; break;
     }
   }
@@ -289,8 +297,8 @@ static void menu_view(struct md_view *v) {
   if (!g_page) {
     const struct preset *pr = &PRESETS[g_set.preset];
     int nvis = 0, kvis = -1;   /* pontos: os presets que aparecem (sem Custom; os do Lossless so com ele) */
-    for (int i = 0; i < NPRESET; i++) { if (i == PRESET_CUSTOM) continue; if (i == g_set.preset) kvis = nvis; nvis++; }
-    ROW(MD_HEADER, 0, 0, 0, 0, 0, 0, "60 FPS pauses while this menu is open", LPZ_VERSION);
+    for (int i = 0; i < NPRESET; i++) { if (i == g_set.preset) kvis = nvis; nvis++; }   /* (0026) Custom entra nos pontos */
+    ROW(MD_HEADER, 0, 0, 0, 0, 0, 0, "60 FPS keeps running behind this menu", LPZ_VERSION);
     ROW(MD_TOGGLE, g_sel == IT_FG, (uint8_t)g_set.fg, 0, 0, 0, 0, "Frame generation", 0);
     ROW(MD_VALUE, g_sel == IT_GEN, 0, 0, 0, (uint8_t)!lossless_ready(), 0, "Generator", gen_name());   /* cinza: Lossless indisponivel */
     if (g_hdr_now) {   /* HDR: so o Performance existe (as outras correcoes e o blur precisam dos vetores do jogo) */
@@ -302,24 +310,30 @@ static void menu_view(struct md_view *v) {
       ROW(MD_PRESET, g_sel == IT_PRESET, 0, (int8_t)nvis, (int8_t)kvis, 0, 0, pr->name, 0);
       ROW(MD_DESC, 0, 0, 0, 0, 0, 0, pr->d1, 0);
       ROW(MD_DESC, 0, 0, 0, 0, 0, 0, pr->d2, 0);
-      ROW(MD_VALUE, g_sel == IT_BLUR, 0, 3, (int8_t)(g_set.blur - 1), 0, 0, "Motion blur", BLUR_NAME[g_set.blur]);
+      ROW(MD_GAP, 0, 0, 24, 0, 0, 0, 0, 0);
     }
     ROW(MD_LINK, g_sel == IT_ADV, 0, 0, 0, 0, 0, "More settings", 0);
-    ROW(MD_ACTION, g_sel == IT_REPORT, 0, 0, 0, 0, 0, "Report a problem", 0);
     if (*msg) { ROW(MD_HELP, 0, 0, 0, 0, 0, 1, msg, 0); ROW(MD_HELP, 0, 0, 0, 0, 0, 0, "", 0); }
     else { ROW(MD_HELP, 0, 0, 0, 0, 0, 0, g_h1, 0); ROW(MD_HELP, 0, 0, 0, 0, 0, 0, g_h2, 0); }
     ROW(MD_FOOTER, 0, 0, 0, 0, 0, 0, "Close", combo_pretty(g_set.c_menu));
   } else {
-    { static char hd[48]; snprintf(hd, sizeof hd, "More settings  -  your ID: %s", g_player_id); ROW(MD_HEADER, 0, 0, 0, 0, 0, 0, hd, LPZ_VERSION); }
-    snprintf(val[0], sizeof val[0], "%d%%", RES_VAL[g_set.res]);
-    ROW(MD_VALUE, g_sel == AV_RES, 0, 2, (int8_t)(RES_VAL[g_set.res] > 50 ? 1 : 0), 0, (uint8_t)(g_set.res != g_res_boot || RES_VAL[g_set.res] <= 50), "Render resolution", val[0]);
+    ROW(MD_HEADER, 0, 1, 0, 0, 0, 0, "More settings", LPZ_VERSION);   /* (0026) cabecalho baixo (on = 1) */
+    if (!g_hdr_now) {
+      ROW(MD_VALUE, g_sel == AV_FIX, 0, 0, 0, 0, 0, "Image fixes", g_set.fx == (int)FX_FULL ? "Full" : g_set.fx == (int)FX_PERF ? "Light" : "Custom");
+      ROW(MD_VALUE, g_sel == AV_BLUR, 0, 3, (int8_t)(g_set.blur - 1), 0, 0, "Motion blur", BLUR_NAME[g_set.blur]);
+    }
     snprintf(val[1], sizeof val[1], "%s", g_set.sharp ? (char[2]){(char)('0' + g_set.sharp), 0} : "Off");
     ROW(MD_VALUE, g_sel == AV_SHARP, 0, NSHARP - 1, (int8_t)(g_set.sharp - 1), 0, 0, "Sharpness", val[1]);
+    snprintf(val[0], sizeof val[0], "%d%%", RES_VAL[g_set.res]);
+    ROW(MD_VALUE, g_sel == AV_RES, 0, 2, (int8_t)(RES_VAL[g_set.res] > 50 ? 1 : 0), 0, (uint8_t)(g_set.res != g_res_boot || RES_VAL[g_set.res] <= 50), "Render resolution", val[0]);
+    ROW(MD_GAP, 0, 0, 24, 0, 0, 0, 0, 0);
     ROW(MD_VALUE, g_sel == AV_FILA, 0, 0, 0, 0, 0, "Input lag", g_set.fila == 3 ? "Smoother" : g_set.fila ? "Lower lag" : "Unlimited");
     ROW(MD_TOGGLE, g_sel == AV_FPS, (uint8_t)g_set.fps, 0, 0, 0, 0, "FPS counter", 0);
     ROW(MD_TOGGLE, g_sel == AV_GFX, (uint8_t)!g_set.gfx, 0, 0, 0, 0, "Lighter graphics", 0);
     ROW(MD_TOGGLE, g_sel == AV_VIG, (uint8_t)!g_no_vig, 0, 0, 0, 0, "Vignette", 0);
+    ROW(MD_TOGGLE, g_sel == AV_WEATHER, (uint8_t)g_weather, 0, 0, 0, 0, "Built-in weather fix", 0);
     ROW(MD_VALUE, g_sel == AV_CMENU, 0, 0, 0, 1, 0, "Menu shortcut", combo_pretty(g_set.c_menu));
+    ROW(MD_ACTION, g_sel == AV_REPORT, 0, 0, 0, 0, 0, "Report a problem", 0);   /* (0025) */
     if (*msg) { ROW(MD_HELP, 0, 0, 0, 0, 0, 1, msg, 0); ROW(MD_HELP, 0, 0, 0, 0, 0, 0, "", 0); }
     else { ROW(MD_HELP, 0, 0, 0, 0, 0, 0, g_h1, 0); ROW(MD_HELP, 0, 0, 0, 0, 0, (uint8_t)g_hwarn, g_h2, 0); }
     ROW(MD_FOOTER, 0, 0, 0, 0, 0, 0, "Back", 0);
@@ -331,7 +345,7 @@ static void menu_view(struct md_view *v) {
 /* aplica no jogo o que vale na hora */
 static void apply_live(pid_t pid) {
   /* menu aberto: frame gen em pausa (o quadro anterior nao e mexido -> o menu nao pisca); volta ao fechar */
-  int32_t fg = g_set.fg && !g_vg_hold && !g_menu_open; uint32_t c1 = COMBOS[g_set.c_menu].mask, c2 = COMBOS[g_set.c_fg].mask;
+  int32_t fg = g_set.fg && !g_vg_hold; uint32_t c1 = COMBOS[g_set.c_menu].mask, c2 = COMBOS[g_set.c_fg].mask;
   kernel_proc_copyin(pid, &fg, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, fg_on), 4);
   kernel_proc_copyin(pid, &c1, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, mask_c1), 4);
   kernel_proc_copyin(pid, &c2, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, mask_c2), 4);
@@ -361,18 +375,19 @@ static void menu_change(int page, int sel, uint32_t pressed) {
     else { g_set.modo = g_set.modo == 6 ? 7 : 6; snprintf(g_msg, sizeof g_msg, "  Generator changes when the menu closes"); }
     break;
   case IT_PRESET: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: Performance only");
-    else { int i = g_set.preset; do i = (i + NPRESET + d) % NPRESET; while (i == PRESET_CUSTOM); preset_apply(i); } break;
-  case IT_BLUR: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: motion blur needs SDR"); else g_set.blur = (g_set.blur + 4 + d) % 4; break;
-  case IT_REPORT: if ((pressed & BT_CROSS) && !g_report_req) { g_report_req = 1; snprintf(g_msg, sizeof g_msg, "  Sending the log..."); } break;
-  case IT_ADV: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = 1; g_sel = 0; } break;
+    else preset_apply((g_set.preset + NPRESET + d) % NPRESET); break;   /* (0026) Custom no ciclo: fica com o que esta em More settings */
+  case IT_ADV: if (pressed & (BT_CROSS | BT_RIGHT)) { g_page = 1; g_sel = g_hdr_now ? AV_SHARP : 0; } break;   /* (0026) HDR: os 2 primeiros ficam escondidos */
   case IT_CLOSE: if (pressed & BT_CROSS) { g_menu_open = 0; settings_save(); } break;
   } else switch (sel) {
+  case AV_FIX: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: Light only"); else g_set.fx = g_set.fx == (int)FX_FULL ? (int)FX_PERF : (int)FX_FULL; break;
+  case AV_BLUR: if (g_hdr_now) snprintf(g_msg, sizeof g_msg, "  HDR: motion blur needs SDR"); else g_set.blur = (g_set.blur + 4 + d) % 4; break;
   case AV_RES: g_set.res = RES_VAL[g_set.res] == 50 ? 2 : 0;   /* 60% <-> 50% */
     if (g_set.res != g_res_boot) snprintf(g_msg, sizeof g_msg, "  Resolution applies after game restart");
     break;
   case AV_SHARP: g_set.sharp = (g_set.sharp + NSHARP + d) % NSHARP; break;
   case AV_FILA: g_set.fila = g_set.fila == 2 ? 3 : 2; break;
   case AV_FPS: g_set.fps = !g_set.fps; break;
+  case AV_WEATHER: g_weather = !g_weather; if (g_weather != g_weather_boot) snprintf(g_msg, sizeof g_msg, "  Weather fix applies after game restart"); break;
   case AV_VIG: g_no_vig = !g_no_vig; if (g_no_vig != g_vig_boot) snprintf(g_msg, sizeof g_msg, "  Vignette applies after game restart"); break;
   case AV_HDR: g_hdr_opt = !g_hdr_opt; snprintf(g_msg, sizeof g_msg, "  HDR option applies after game restart"); break;
   case AV_CMENU: g_set.c_menu = (g_set.c_menu + NCOMBOS + d) % NCOMBOS;
@@ -381,9 +396,10 @@ static void menu_change(int page, int sel, uint32_t pressed) {
     else if (COMBOS[g_set.c_fg].mask & BT_L3 || g_set.c_fg == g_set.c_menu) g_set.c_fg = g_set.c_menu == 1 ? 0 : 1;
     break;
   case AV_GFX: g_set.gfx = !g_set.gfx; if (g_set.gfx != g_gfx_boot) snprintf(g_msg, sizeof g_msg, "  Graphics apply after game restart"); break;
+  case AV_REPORT: if ((pressed & BT_CROSS) && !g_report_req) { g_report_req = 1; snprintf(g_msg, sizeof g_msg, "  Sending the log..."); } break;   /* (0025) */
   case AV_BACK: if (pressed & (BT_CROSS | BT_LEFT)) { g_page = 0; g_sel = IT_ADV; } break;
   }
-  if (g_set.preset != PRESET_CUSTOM && g_set.fx != PRESETS[g_set.preset].fx) g_set.preset = PRESET_CUSTOM;
+  if (g_set.preset != PRESET_CUSTOM && (g_set.fx != PRESETS[g_set.preset].fx || (page && sel == AV_BLUR && g_set.blur != PRESETS[g_set.preset].blur))) g_set.preset = PRESET_CUSTOM;   /* (0026) */
 }
 
 /* ---- maquina do controle: chamada a cada ~10 ms com os botoes crus (antes da mascara) */
@@ -391,11 +407,12 @@ static uint32_t g_prev_b;
 static uint64_t g_hold_menu_ms, g_hold_fg_ms, g_repeat_ms;
 static int g_combo_fired;
 static void notify(const char *);
+static uint32_t g_taps;   /* (0020) botoes vistos pelo gancho do controle desde a ultima leitura (toque rapido) */
 static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   uint32_t cm = COMBOS[g_set.c_menu].mask, cf = COMBOS[g_set.c_fg].mask;
   uint32_t cm2 = (cm & BT_L1) ? (BT_L3 | BT_R3 | BT_RIGHT) : 0;   /* (v1.2.1) segundo atalho do menu, sem L1+R1 */
   static int seen; if (!seen && b && log) { seen = 1; fprintf(log, "controle: botoes chegando (%#x)\n", b); }   /* diagnostico: menu que nao abre */
-  uint32_t pressed = b & ~g_prev_b;
+  uint32_t pressed = (b | g_taps) & ~g_prev_b;
   int changed = 0, live = 0;
   /* combinacoes: segurar 400 ms */
   if ((b & cm) == cm || (cm2 && (b & cm2) == cm2)) { if (!g_hold_menu_ms) g_hold_menu_ms = now_ms; }

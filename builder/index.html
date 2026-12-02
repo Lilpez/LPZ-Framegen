@@ -82,14 +82,34 @@ let py = null, psbc = null, pack = null;
 
 function b64bytes(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
 
+// (0033) erro de carregamento legivel: etapa + texto do erro (antes saia "[object Object]") + o que fazer
+let bootErr = "";
+function errText(e) {
+  if (!e) return "unknown error";
+  if (e.message) return e.message;
+  if (e.type) return e.type + (e.target && (e.target.src || e.target.href) ? " (" + (e.target.src || e.target.href) + ")" : "");
+  try { const j = JSON.stringify(e); if (j && j !== "{}") return j.slice(0, 200); } catch (_) {}
+  return String(e);
+}
 async function boot() {
+  let step = "LPZ files";
   try {
     $("ver").textContent = "Builder for LPZ pack version " + LPZ_BUNDLE_ABI + "  ·  bundle " + LPZ_BUNDLE_ID;
+    step = "PS5 shader compiler";
+    if (typeof LpzPsbc === "undefined") throw new Error("lpz_psbc.js did not load");
     psbc = await LpzPsbc();
+    step = "Python runtime (from cdn.jsdelivr.net)";
+    if (typeof loadPyodide === "undefined") throw new Error("pyodide.js did not load");
     py = await loadPyodide();
+    step = "LPZ files";
     py.unpackArchive(b64bytes(LPZ_BUNDLE_B64).buffer, "zip", { extractDir: "/lpz" });
     say("Ready. Choose your Lossless.dll.");
-  } catch (e) { say("Could not load the builder: " + e, "bad"); }
+  } catch (e) {
+    psbc = psbc || null; py = null;
+    bootErr = "Could not load the " + step + ": " + errText(e) + ". Reload the page. If it keeps failing: turn off ad or script blockers " +
+      "for this page (it loads its Python runtime from cdn.jsdelivr.net), use Chrome, Edge or Firefox on a computer, and close other tabs (it needs a lot of memory).";
+    say(bootErr, "bad");
+  }
 }
 
 function compileOne(spv, types) {
@@ -103,9 +123,13 @@ function compileOne(spv, types) {
   return r || n;
 }
 
+function countMagic(b, m) {   // (0014) quantas vezes os 4 bytes aparecem no arquivo
+  let n = 0; for (let i = 0; i + 4 <= b.length; i++) if (b[i] === m[0] && b[i + 1] === m[1] && b[i + 2] === m[2] && b[i + 3] === m[3]) n++;
+  return n;
+}
 async function build(file) {
   pack = null; $("save").disabled = true; $("log").textContent = ""; $("packinfo").textContent = ""; bar(0);
-  if (!py || !psbc) { say("The builder is still loading. Try again in a moment.", "warn"); return; }
+  if (!py || !psbc) { if (bootErr) say(bootErr, "bad"); else say("The builder is still loading. Try again in a moment.", "warn"); return; }   /* (0033) */
   try {
     say("Reading " + file.name + "…"); await tick();
     const dll = new Uint8Array(await file.arrayBuffer());
@@ -122,10 +146,18 @@ try:
 except BaseException as e:
     _err = type(e).__name__ + ': ' + str(e)
 import importlib, binds; importlib.reload(binds)
-_ids = sorted(int(f[:-4]) for f in os.listdir('/lpz/lsfg/spv')) if os.path.isdir('/lpz/lsfg/spv') else []
+_ids = sorted(int(f[:-4]) for f in os.listdir('/lpz/lsfg/spv')) if os.path.isdir('/lpz/lsfg/spv') and not _err else []
 [_err, [[i, ','.join(map(str, binds.B[i]))] for i in _ids if i in binds.B]]
 `).toJs();
-    if (ids[0] || !ids[1].length) throw new Error("This does not look like the Lossless Scaling Lossless.dll (" + (ids[0] || "no shaders found") + ")");
+    if (ids[0] || !ids[1].length) {
+      // (0016) o extract acha os shaders pelo conteudo (nao pelo numero no DLL); aqui so traduz o que faltou
+      const e = String(ids[0] || "");
+      // (0014/0030, issue #43) so shaders DirectX = Lossless Scaling anterior a 3.2.2 (a 3.2.2 acrescentou as Vulkan)
+      const nSpv = countMagic(dll, [0x03, 0x02, 0x23, 0x07]), nDxbc = countMagic(dll, [0x44, 0x58, 0x42, 0x43]);
+      if (e.includes("NO_SPIRV") || (!nSpv && nDxbc)) throw new Error("This Lossless.dll is from a Lossless Scaling version older than 3.2.2 (it only has DirectX shaders, no Vulkan ones). Update Lossless Scaling on Steam to 3.2.2 or newer and use its Lossless.dll");
+      if (e.includes("MISSING") || e.includes("CHANGED")) throw new Error("This Lossless Scaling version changed the frame generation shaders, so the builder can't use it yet (" + e.replace(/^\w+Error: /, "") + ")");
+      throw new Error("This does not look like the Lossless Scaling Lossless.dll (" + (e || "no shaders found") + ")");
+    }
     log("Found " + ids[1].length + " shaders in the DLL.");
     // 2) compila cada um para a GPU do PS5
     let k = 0;

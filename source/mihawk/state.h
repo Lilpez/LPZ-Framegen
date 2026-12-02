@@ -9,6 +9,7 @@
 #define MH_OFF_STREAM 0x70000ULL            /* igual a MP_OFF_STREAM do pipe.h */
 #define MH_STREAM_SLOT 0x8000ULL            /* streams: k=0, k=1, foto */
 #define MH_PAD_GOT    (0x400000ULL + 0xa3ea780)
+#define MH_RATE_GOT   (0x400000ULL + 0xa3eaab8)   /* (0009) sceVideoOutSetFlipRate na GOT do jogo (NID CBiu4mCE1DA) */
 #define MH_OFF_UI     0xC0000ULL            /* igual a MP_OFF_UI */
 #define MH_UI_ROWS 16
 #define MH_UI_COLS 44
@@ -32,6 +33,8 @@ struct mh_state {
   uint64_t fn_wait, skip_wait;           /* sceAgcDriverWaitUntilSafeForRendering */
   uint64_t fn_fliprate; int32_t rate_set, rc_rate, rc_rate_back, rate_tick;   /* sceVideoOutSetFlipRate; rate_set conta as chamadas */
   int32_t rate_fix, held_run;            /* (v1.2.1, PR #25) 60 Hz de novo depois que o jogo voltou sozinho para 30 Hz; quadros segurados em seguida */
+  /* (0019) piso de tempo por entrega do jogo (rdtsc; 0 = desligado) e quantas entregas vieram cedo demais */
+  uint64_t min_ticks, rel_tsc; uint32_t fast_n, rate_hooked;   /* (0020) fast_n: meios ms segurados so pelo piso; rate_hooked: gancho da taxa ativo */   /* rel_tsc: quando o quadro anterior foi liberado */
   /* contador de FPS na tela */
   uint32_t ov_on, ov_real10, ov_tela10, pad6;
   uint32_t slot_ov[8][3];                /* [slot][overlay j]: posicao (palavras) dos 3 parametros */
@@ -67,6 +70,9 @@ struct mh_state {
   int32_t gen_idx2, dbl_on;              /* gen_idx2: indice do 4o buffer (-1 = nao ha) */
   uint32_t dbl_pend_max, dbl_frames;     /* so dobra se a fila estiver em ate dbl_pend_max trocas pendentes */
   uint32_t game_flip_mode, force_vsync;  /* modo de troca que o jogo pede; 1 = nas trocas, modos sem vsync (2 hsync, 3/6 janela) viram vsync (sem rasgo) */
+  uint64_t fn_vblank, vbl_count;         /* (0006) sceVideoOutGetVblankStatus: vblanks da tela (o injetor mede os Hz) */
+  uint64_t fn_rate_game;                 /* (0009) sceVideoOutSetFlipRate original (o jogo chama pelo blob) */
+  uint32_t game_rate_calls, game_rate_held; int32_t game_rate_last, rate_pad0009;   /* pedidos do jogo; segurados em 60 Hz; ultimo valor */
   uint8_t ui[MH_UI_BYTES];               /* copiado para va + MH_OFF_UI a cada quadro */
 };
 #define MH_STG_SIZE 0x100000ULL

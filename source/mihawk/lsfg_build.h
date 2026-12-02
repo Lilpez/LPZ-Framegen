@@ -61,6 +61,20 @@ static const struct lp_pipe *const LP_PIPES[] = {&LP50, &LP65, &LP75, &LQ50, &LP
 #define LP_NPIPES 9   /* 9 = MihawkGen + Guard */
 #define LP_NVAR 3
 static const struct lp_pipe *g_lp = &MG;
+/* (0019) contador de FPS: o passe (1 imagem de destino, 3 push) e a troca do codigo dele pelo novo (overlay_k.h) */
+static int g_ovk = -1; static uint64_t g_ovk_off;
+/* (0021) Guard: o passe (amostrador, 6 texturas, 2 buffers, o quadro gerado, o buffer do menu) e a troca pelo novo */
+static int g_gdk = -1; static uint64_t g_gdk_off;
+static int lp_is_guard(const struct lp_pass *p) { return p->nbind == 11 && p->type[9] == 'I' && p->ref[9] == -3 && p->ref[10] == -11 && p->ref[6] == -22; }
+static int lp_is_ov(const struct lp_pass *p) { return g_lp->kernels[p->k].npush == 3 && p->nbind == 1 && p->type[0] == 'I'; }
+/* nao mexe no quadro ANTERIOR por causa do contador: ele esta na tela enquanto a lista roda (era a piscada) */
+/* (0027) menu do LPZ (texto ou painel): imagem de destino + buffer do menu (-11) */
+static int lp_is_menu(const struct lp_pass *p) { return p->nbind >= 2 && p->type[0] == 'I' && p->type[1] == 'B' && p->ref[1] == -11; }
+static int lp_ov_skip(const struct lp_pass *p) {
+  if (p->mode == 4) return 0;
+  if ((lp_is_ov(p) || lp_is_menu(p)) && p->ref[0] == -1) return 1;               /* contador/menu desenhados de novo no anterior */
+  return g_lp->kernels[p->k].npush == 6 && p->nbind == 2 && p->ref[1] == -1;      /* boxcopy que limpava o anterior (contador e menu) */
+}
 
 static uint64_t lp_img_addr(int i) { return g_va + g_lp->off_images + g_lp->images[i].off; }
 static uint64_t g_gen2; static int g_dbl_tbl;   /* 4o buffer de tela (boot3 da Private); 1 = montando as tabelas da lista dupla */
@@ -148,7 +162,9 @@ static void lp_build_table(uint32_t *t, const struct lp_pass *p, int k) {
   }
 }
 static uint32_t *lp_emit(uint32_t *at, const struct lp_pass *p, uint64_t table, uint64_t mk, uint32_t val, const uint32_t *push, int npush) {
-  const struct lp_kernel *kk = &g_lp->kernels[p->k];
+  struct lp_kernel ko; const struct lp_kernel *kk = &g_lp->kernels[p->k];
+  if (g_ovk >= 0 && p->k == (uint32_t)g_ovk) { ko = *kk; ko.off = (uint32_t)g_ovk_off; ko.rsrc1 = OVK_R1; ko.rsrc2 = OVK_R2; kk = &ko; }   /* (0019) contador novo */
+  else if (g_gdk >= 0 && p->k == (uint32_t)g_gdk) { ko = *kk; ko.off = (uint32_t)g_gdk_off; ko.rsrc1 = GDK_R1; ko.rsrc2 = GDK_R2; kk = &ko; }   /* (0021) Guard novo */
   uint64_t cva = g_va + kk->off;                         /* codigo no inicio da alocacao */
   uint32_t v[16];
   v[0] = kk->lx; v[1] = kk->ly; v[2] = kk->lz;           at = sh(at, 0xb81c, 3, v);
@@ -202,10 +218,21 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
     v[0] = g_lp->scr_waves | ((g_lp->scr_wave >> 10) << 12); at = sh(at, 0xb860, 1, v);
   }
   *ovn = 0; cap[0] = cap[1] = 0; int ts_mid = 0;
+  /* (0019) contador no quadro ATUAL antes de tudo: o anterior ja tem o mesmo contador, a frame gen ve a caixa parada */
+  if (!solo) { int got_ov = 0, got_mn = 0;   /* (0027) e o menu tambem: o primeiro de cada no quadro atual */
+    for (uint32_t i = 0; i < g_lp->npasses; i++) { const struct lp_pass *p = &g_lp->passes[i];
+      if (p->mode == 4 || p->ref[0] != -2) continue;
+      int ovp = lp_is_ov(p), mn = !ovp && lp_is_menu(p);
+      if ((!ovp || got_ov) && (!mn || got_mn)) continue;
+      static const uint32_t z3[3] = {0, 0, 0};
+      at = lp_emit(at, p, g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + i) * (uint64_t)g_lp->table_sz, mk, val++, z3, ovp ? 3 : (int)g_lp->kernels[p->k].npush);
+      if (ovp) { got_ov = 1; if (*ovn < 3) ov[(*ovn)++] = (uint32_t)(g_push_at - w); } else got_mn = 1;
+    } }
   for (uint32_t i = 0; i < g_lp->npasses; i++) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (solo != (p->mode == 4)) continue;
     if (lp_guard_skip(p)) continue;
+    if (!solo && lp_ov_skip(p)) continue;   /* (0019) */
     if (p->mode == 8 && g_vg_stage >= 2) continue;
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5 + h) continue;
@@ -285,12 +312,22 @@ static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
   }
   uint32_t ovn = 0;
   for (int j = 0; j < 4; j++) ov[j] = 0;
+  { int got_ov = 0, got_mn = 0;   /* (0019/0027) contador e menu no atual antes de tudo */
+    for (uint32_t i = 0; i < g_lp->npasses; i++) { const struct lp_pass *p = &g_lp->passes[i];
+      if (p->mode == 4 || p->ref[0] != -2) continue;
+      int ovp = lp_is_ov(p), mn = !ovp && lp_is_menu(p);
+      if ((!ovp || got_ov) && (!mn || got_mn)) continue;
+      static const uint32_t z3[3] = {0, 0, 0};
+      at = lp_emit(at, p, g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR) * g_lp->npasses + i) * (uint64_t)g_lp->table_sz, mk, val++, z3, ovp ? 3 : (int)g_lp->kernels[p->k].npush);
+      if (ovp) { got_ov = 1; ov[ovn++] = (uint32_t)(g_push_at - w); } else got_mn = 1;
+    } }
   #define TBL(i)  (g_va + g_lp->off_tables + ((uint64_t)(k * LP_NVAR) * g_lp->npasses + (i)) * (uint64_t)g_lp->table_sz)
   #define TBL4(i) (g_va + MH_OFF_DBL_TABLES + ((uint64_t)k * g_lp->npasses + (i)) * (uint64_t)g_lp->table_sz)
   for (uint32_t i = 0; i < g_lp->npasses; i++) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (p->mode == 4) continue;                          /* so contador+menu (lista "so o jogo") */
     if (lp_guard_skip(p)) continue;
+    if (lp_ov_skip(p)) continue;                         /* (0019) */
     if (p->mode == 8 && g_vg_stage >= 2) continue;
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5) continue;

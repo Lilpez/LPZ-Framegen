@@ -19,7 +19,9 @@
 #     -DDEV_CAPKEY    hold L1+R1+Up for 400 ms: one burst of 10 captures per session (needs WITH_CAP=1)
 #     -DDEV_AUTOCAP   the same burst by itself, 90 s after frame gen starts
 #     -DDEV_CYCLE     cycle Sharp / Performance / Balanced every 30 s and tag the GPU log lines (tools/lpzcheck.py)
-#   BOOT3_CFLAGS=...  flags for boot3 (default -DWAIT_FOREVER; empty = as in the v1.1.1 release)
+#   BOOT3_CFLAGS=...  extra flags for boot3 (default none: it gives up after 10 minutes and the launcher starts it again)
+#   UPDATE_CHECK=1    build the launcher's new-version check (-DLPZ_UPDATE_CHECK, links SceSsl + SceHttp2; off by
+#                     default as in v1.3: linking those broke the launcher on FW 11.60)
 #   OUT=dir           output folder (default build/)
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -68,25 +70,25 @@ ld.lld -m elf_x86_64 -T blob.ld -o "$OUT/blob.elf" "$OUT/blob.o" 2>/dev/null   #
 llvm-objcopy -O binary "$OUT/blob.elf" "$OUT/blob.bin"
 BLOB_ADDR=$(awk '$2=="MH_BLOB_ADDR"{sub("ULL","",$3);print $3}' state.h); BLOB_MAX=$(awk '$2=="MH_BLOB_MAX"{sub("ULL","",$3);print $3}' state.h)
 grep -qi "\. = $BLOB_ADDR;" blob.ld || { echo "blob.ld does not link at MH_BLOB_ADDR ($BLOB_ADDR)"; exit 1; }
-llvm-nm "$OUT/blob.elf" | awk -v a="$BLOB_ADDR" '$3=="mh_pad"{print "#define BLOB_PAD_OFF (0x" $1 " - " tolower(a) ")"}' > blob_off.h
-grep -q BLOB_PAD_OFF blob_off.h
+llvm-nm "$OUT/blob.elf" | awk -v a="$BLOB_ADDR" '$3=="mh_pad"{print "#define BLOB_PAD_OFF (0x" $1 " - " tolower(a) ")"} $3=="mh_rate"{print "#define BLOB_RATE_OFF (0x" $1 " - " tolower(a) ")"}' > blob_off.h
+grep -q BLOB_PAD_OFF blob_off.h && grep -q BLOB_RATE_OFF blob_off.h
 "$PY" -I -B -c "import sys;b=open(sys.argv[1],'rb').read();assert len(b)<=int(sys.argv[2],16),(len(b),sys.argv[2]);open('blob_bin.h','w',newline='\n').write('static const unsigned char BLOB[%d] = {%s};\n'%(len(b),','.join(str(x) for x in b)))" "$OUT/blob.bin" "$BLOB_MAX"
 
 # 4. injector (release: AUTO, MODE 2, no Lossless code)
 "${PS5CC[@]}" -DMODE=2 -DAUTO -DNO_LSFG -DLPZ_VERSION="\"$LPZ_VERSION\"" $EXTRA_CFLAGS \
     -o "$OUT/lpz_mihawk.elf" main.c weights.c "${PS5LIBS[@]}"
 
-# 5. boot3, waiting for the game forever (what the launcher expects). The v1.1.1 release elf was built WITHOUT
-#    -DWAIT_FOREVER: boot3 gave up after 10 minutes, and a game started later got no third buffer that session.
-#    BOOT3_CFLAGS= (empty) reproduces the release.
+# 5. boot3, as source/boot3/build.sh: it gives up after 10 minutes and the launcher starts it again (v1.3), so a game
+#    started later still gets the third buffer. -DWAIT_FOREVER would leave a boot3 waiting each time the launcher starts one.
 cd "$ROOT/source/boot3"
 CLANG=clang OBJCOPY=llvm-objcopy "$PY" -I -B mkcave3.py > /dev/null      # third-buffer routine -> cave.h
-"${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" ${BOOT3_CFLAGS--DWAIT_FOREVER} -o "$OUT/lpz_boot3.elf" main.c "${PS5LIBS[@]}"
+"${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" ${BOOT3_CFLAGS:-} -o "$OUT/lpz_boot3.elf" main.c "${PS5LIBS[@]}"
 
-# 6. launcher, embedding the two payloads -> the single release elf (SceSsl + SceHttp2: the v1.2.1 new-version check)
+# 6. launcher, embedding the two payloads -> the single release elf
+UPD=(); [ "${UPDATE_CHECK:-0}" = 1 ] && UPD=(-DLPZ_UPDATE_CHECK -lSceSsl -lSceHttp2)
 cd "$ROOT/source/auto"
 "${PS5CC[@]}" -DLPZ_VERSION="\"$LPZ_VERSION\"" -DBOOT3_ELF="$(NP "$OUT/lpz_boot3.elf")" -DMIHAWK_ELF="$(NP "$OUT/lpz_mihawk.elf")" \
-    -o "$OUT/lpz_framegen.elf" main.c "${PS5LIBS[@]}" -lSceSsl -lSceHttp2
+    -o "$OUT/lpz_framegen.elf" main.c "${PS5LIBS[@]}" ${UPD[@]+"${UPD[@]}"}
 
 ls -l "$OUT"/lpz_*.elf
 sha256sum "$OUT/lpz_framegen.elf" 2>/dev/null || true

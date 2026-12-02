@@ -15,8 +15,6 @@
 #include <stdbool.h>
 #include <unistd.h>
 #include <signal.h>
-#include <time.h>
-#include <sys/time.h>
 #include <ps5/kernel.h>
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
@@ -39,9 +37,6 @@ static intptr_t sym(pid_t pid, const char *lib, const char *name) {
   uint32_t h = 0; if (kernel_dynlib_handle(pid, lib, &h)) return 0; return kernel_dynlib_dlsym(pid, h, name);
 }
 #define BASE 0x400000
-#ifndef LPZ_VERSION
-#define LPZ_VERSION "dev"   /* build.sh passes the git version */
-#endif
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -63,8 +58,24 @@ static int launch(const unsigned char *p, const unsigned char *end) {
   while (p < end) { size_t n = end - p > 65536 ? 65536 : (size_t)(end - p); ssize_t w = write(s, p, n); if (w <= 0) { rc = -4; break; } p += w; }
   close(s); return rc;
 }
+#include <errno.h>
+#ifndef P_WEXIT
+#define P_WEXIT 0x02000   /* sys/proc.h: saindo */
+#endif
+#ifndef SZOMB
+#define SZOMB 5           /* sys/proc.h: zumbi */
+#endif
+static int game_leaving(pid_t pid) {   /* (0007/0008) o jogo esta fechando ou ja fechou: nao tocar nele */
+  if (pid <= 0) return 0;
+  static union { struct kinfo_proc ki; char raw[4096]; } u; size_t sz = sizeof u;
+  int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  if (sysctl(mib, 4, &u, &sz, NULL, 0)) return errno == ESRCH;
+  if (sz < __builtin_offsetof(struct kinfo_proc, ki_stat) + 1) return 0;
+  return (u.ki.ki_flag & P_WEXIT) || u.ki.ki_stat == SZOMB;
+}
 /* estado da rotina do 3o buffer (boot3): 2 = pronto, 3 = jogo em HDR (nada acrescentado; frame gen nao roda em HDR ainda) */
 static uint32_t third_buffer_state(pid_t pid) {
+  if (game_leaving(pid)) return 0;   /* (0008) */
   uint32_t st = 0; kernel_proc_copyout(pid, BASE + 0xE7C6F80, &st, 4); return st;
 }
 /* o desbloqueador (FPS Unlocker (leomars32012-cyber): FPS 30, resolucao, sombras, volumetricos, motion blur, correcoes) ja roda? */
@@ -76,32 +87,18 @@ static int unlocker_running(void) {
     if (strstr(ki->ki_comm, "gtavi_fps") || strstr(ki->ki_comm, "unlockfps")) { found = 1; break; } }
   free(buf); return found;
 }
-/* one LPZ at a time: a second launcher (loaded again without a full restart; rest mode keeps payloads alive) would run its
- * own boot3 and injector on the same game - they race, one fakes a crash for the other (p13+p14, p16+p17). The running
- * launcher stamps /data/lpz/auto.pid with its pid, the boot time and the time, every few seconds; a fresh stamp from this
- * boot means one is running. (A process-name check did not work on the console.) */
-static long boot_time(void) {
-  int mib[2] = {CTL_KERN, KERN_BOOTTIME}; struct timeval tv; size_t sz = sizeof tv;
-  return sysctl(mib, 2, &tv, &sz, NULL, 0) ? 0 : (long)tv.tv_sec;
-}
-static void heartbeat(void) {   /* at most every 5 s: a 40-byte file */
-  static long last; long now = (long)time(NULL); if (last && now - last < 5) return; last = now;
-  FILE *pf = fopen("/data/lpz/auto.pid", "w"); if (pf) { fprintf(pf, "%d %ld %ld\n", getpid(), boot_time(), (long)time(NULL)); fclose(pf); }
-}
-static int another_launcher(void) {
-  FILE *pf = fopen("/data/lpz/auto.pid", "r"); int op = 0; long ob = 0, ot = 0;
-  if (pf) { if (fscanf(pf, "%d %ld %ld", &op, &ob, &ot) != 3) op = 0; fclose(pf); }
-  long now = (long)time(NULL);
-  if (op > 0 && op != getpid() && ob && ob == boot_time() && now - ot >= 0 && now - ot < 15) return 1;
-  heartbeat(); return 0;
-}
 #include <time.h>
+#include <sys/time.h>
 #define NO_LSFG
 #include "../mihawk/state.h"
 #include "../mihawk/menu_logic.h"   /* o mesmo menu do jogo, para a pagina */
 #define WEB_IN_GAME 0
 #include "../mihawk/web_menu.h"   /* (v1.2.1) http://<IP do PS5>:7979 com o jogo fechado: grava no config */
-#include "update_check.h"   /* (v1.2.1) aviso de versao nova (so avisa) */
+/* (correcao 0001) a consulta de versao usa libSceHttp2/libSceSsl, e com elas o launcher nao iniciava no FW 11.60
+ * (nem a 1a notificacao). Desligada por padrao: so entra compilando com -DLPZ_UPDATE_CHECK (e -lSceHttp2 -lSceSsl). */
+#ifdef LPZ_UPDATE_CHECK
+#include "update_check.h"
+#endif   /* (v1.2.1) aviso de versao nova (so avisa) */
 static void web_before(void) {
   settings_load(); g_has_lsfg = access("/data/lpz/lossless.pack", R_OK) == 0;
   FILE *f = fopen("/data/lpz/id.txt", "r"); if (f) { if (fgets(g_player_id, sizeof g_player_id, f)) g_player_id[strcspn(g_player_id, "\r\n")] = 0; fclose(f); }
@@ -129,27 +126,55 @@ static void upgrade_clean(void) {
   char line[120]; snprintf(line, sizeof line, "atualizado de %s para %s: %d arquivos de teste apagados, config revisado", v[0] ? v : "versao antiga", LPZ_VERSION, n); logf2(line);
 }
 static int g_web_want = 1;   /* a porta fica com o injetor enquanto ele roda */
+/* (correcao 0002, ideia do thegl0w) um LPZ por vez: o launcher que esta rodando carimba /data/lpz/auto.pid com o seu pid,
+ * o horario do boot do console e a hora, a cada 5 s. Um segundo launcher que acha um carimbo recente (menos de 15 s) do
+ * mesmo boot sai sem tocar em nada. (Conferir pelo nome do processo nao funciona no console.) */
+static long boot_time(void) {
+  int mib[2] = {CTL_KERN, KERN_BOOTTIME}; struct timeval tv; size_t sz = sizeof tv;
+  return sysctl(mib, 2, &tv, &sz, NULL, 0) ? 0 : (long)tv.tv_sec;
+}
+static void heartbeat(void) {   /* no maximo a cada 5 s: um arquivo de ~40 bytes */
+  static long last; long now = (long)time(NULL); if (last && now - last < 5) return; last = now;
+  FILE *pf = fopen("/data/lpz/auto.pid", "w"); if (pf) { fprintf(pf, "%d %ld %ld\n", getpid(), boot_time(), now); fclose(pf); }
+}
+static int another_launcher(void) {
+  FILE *pf = fopen("/data/lpz/auto.pid", "r"); int op = 0; long ob = 0, ot = 0;
+  if (pf) { if (fscanf(pf, "%d %ld %ld", &op, &ob, &ot) != 3) op = 0; fclose(pf); }
+  long now = (long)time(NULL);
+  if (op > 0 && op != getpid() && ob && ob == boot_time() && now - ot >= 0 && now - ot < 15) return 1;
+  heartbeat(); return 0;
+}
 static void idle(int secs) {   /* espera atendendo a pagina */
   time_t end = time(NULL) + secs;
-  for (;;) { time_t now = time(NULL); if (now >= end) return;
-    heartbeat();
+  for (;;) { time_t now = time(NULL); heartbeat(); if (now >= end) return;
     if (g_web_want && g_web < 0) web_open();
     if (g_web >= 0) web_poll(1000); else sleep(1); }
 }
 int main(void) {
   mkdir("/data/lpz", 0777);
+  /* (0002) antes de abrir o log: o auto.txt e do launcher que ja esta rodando */
   if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
+  remove("/data/lpz/auto_prev.txt"); rename("/data/lpz/auto.txt", "/data/lpz/auto_prev.txt");   /* (0010) guarda o anterior */
   g_log = fopen("/data/lpz/auto.txt", "w");
-  logf2("lpz framegen auto " LPZ_VERSION ": residente");
+  logf2("lpz framegen auto: residente");
+  logf2("passo 1: limpeza de atualizacao");
   upgrade_clean();
+  logf2("passo 2: procurando outro unlocker");
   /* o que a frame gen precisa do jogo FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
    * ele pode destravar o FPS (o padrao dele e fps=60) e brigar com as mesmas correcoes: avisa. */
   if (unlocker_running()) { logf2("aviso: FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ Framegen: the FPS Unlocker is not needed - remove it from autoload"); }
-  web_open();
-  { char ip[32] = "", m[160]; for (int i = 0; i < 10 && !web_ip(ip, sizeof ip); i++) sleep(1);   /* (a rede pode demorar no boot) */
+  logf2("passo 3: abrindo a pagina (porta 7979)");
+  { int wo = web_open(); char l3[64]; snprintf(l3, sizeof l3, "passo 3: pagina rc=%d", wo); logf2(l3); }
+  logf2("passo 4: buscando o IP");
+  { char ip[32] = "", m[160]; for (int i = 0; i < 10 && !web_ip(ip, sizeof ip); i++) { heartbeat(); sleep(1); }   /* (a rede pode demorar no boot) */
+    { char l5[80]; snprintf(l5, sizeof l5, "passo 5: IP=%s, mandando a notificacao", ip[0] ? ip : "(nenhum)"); logf2(l5); }
     if (ip[0]) snprintf(m, sizeof m, "LPZ Framegen: active. Settings: http://%s:%d", ip, WEB_PORT); else snprintf(m, sizeof m, "LPZ Framegen: automatic frame generation active");
     notify(m); }
+#ifdef LPZ_UPDATE_CHECK
+  logf2("passo 6: consulta de versao");
   update_check_start();
+#endif
+  logf2("passo 7: entrando no ciclo do jogo");
   for (int ciclo = 1; ; ciclo++) {
     char line[160];
     /* 1. sem jogo: dispara o boot3 (ele espera o jogo para sempre) */
@@ -159,12 +184,17 @@ int main(void) {
     if (r) { idle(10); continue; }
     /* 2. espera o jogo abrir e o 3o buffer ser registrado */
     pid_t pid = -1;
-    for (;;) { pid = find_game(); if (pid > 0) break; idle(1); }
+    /* (correcao 0003) o boot3 desiste depois de 10 min sem o jogo (ele vigia a cada 1 ms); sem ele ninguem prepara o jogo:
+     * dispara de novo, logo depois de ele sair (601 s), ate o jogo abrir */
+    { time_t t0 = time(NULL);
+      for (;;) { pid = find_game(); if (pid > 0) break; idle(1);
+        if (time(NULL) - t0 >= 601) { r = launch(elf_boot3, elf_boot3_end); t0 = time(NULL);
+          snprintf(line, sizeof line, "ciclo %d: 10 min sem o jogo, boot3 disparado de novo rc=%d", ciclo, r); logf2(line); } } }
     int ok = 0;
     /* rede de seguranca: o boot3 congela o jogo (SIGSTOP) para aplicar as correcoes; se ele cair no meio, o jogo
      * ficaria parado para sempre. Nos primeiros 30 s, manda SIGCONT a cada segundo (sem efeito se ja esta rodando). */
     int hdr = 0;
-    for (int t = 0; t < 600 && find_game() == pid; t++) {
+    for (int t = 0; t < 600 && find_game() == pid && !game_leaving(pid); t++) {   /* (0008) */
       if (t >= 3 && t < 30) kill(pid, SIGCONT);
       uint32_t st = third_buffer_state(pid);
       if (st == 2) { ok = 1; break; }

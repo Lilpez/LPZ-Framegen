@@ -18,6 +18,7 @@ typedef uint32_t (*fn_wait_t)(uint32_t **, uint32_t, uint32_t, uint32_t, int);
 typedef int (*fn_rate_t)(int, int);
 typedef int (*fn_fstat_t)(int, uint64_t *);
 typedef int (*fn_usleep_t)(unsigned);
+typedef int (*fn_vblank_t)(int, uint64_t *);   /* (0006) sceVideoOutGetVblankStatus: [0] = vblanks */
 typedef int (*fn_padread_t)(int, uint8_t *);
 typedef int (*fn_grow_t)(void *, uint32_t, void *);   /* rotina do jogo para lista cheia: (lista, palavras, contexto) */
 struct agc_cb { uint32_t *bottom, *top, *up, *down; };
@@ -139,6 +140,15 @@ int mh_pad(int handle, uint8_t *data) {
   }
   return rc;
 }
+/* (0009) sceVideoOutSetFlipRate do jogo: menus e cutscenes pedem 30 Hz; com a frame gen rodando (60 Hz nosso) o pedido e
+ * registrado e segurado, para o jogo seguir a 60 FPS com quadros gerados. Fora disso passa direto. */
+__attribute__((section(".text.rate")))
+int mh_rate(int handle, int rate) {
+  struct mh_state *s = (struct mh_state *)MH_STATE_ADDR;
+  s->game_rate_calls++; s->game_rate_last = rate;
+  if (s->magic == MH_MAGIC && s->stage == 5 && !s->req_stop && s->rate_mode == 1 && rate != 0) { s->game_rate_held++; return 0; }
+  return ((fn_rate_t)s->fn_rate_game)(handle, rate);
+}
 __attribute__((section(".text.entry")))
 void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
   struct mh_state *s = (struct mh_state *)MH_STATE_ADDR;
@@ -157,6 +167,7 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
           uint64_t st[16]; for (int q = 0; q < 16; q++) st[q] = 0;
           uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
           ((fn_fstat_t)s->fn_flipstatus)(handle, st);
+          if (s->fn_vblank) { uint64_t vb[8]; for (int q = 0; q < 8; q++) vb[q] = 0; if (!((fn_vblank_t)s->fn_vblank)(handle, vb)) s->vbl_count = vb[0]; }
           uint32_t r = s->ring_i++ & 31;
           uint64_t now = ((uint64_t)hi << 32) | lo, before = s->ring[(r - 1) & 31].tsc;
           s->ring[r].tsc = now; s->ring[r].flips = st[0]; s->ring[r].last_flip_tsc = st[2];
@@ -174,11 +185,16 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
           } else s->dbl_acc = 0;
           int32_t lim = s->fila_max;   /* (30/11) sempre 2 trocas por quadro do jogo: gerado + real, ou o real 2x */
           if (lim > 0 && s->fn_usleep && s->rate_mode) {
-            while ((int32_t)pend > lim && waited < 40000) {
+            /* (0019) piso: o jogo nao passa para a tela antes de min_ticks (28 ms) depois da liberacao anterior -> nunca
+             * corre a 60 (velocidade 2x). O injetor so liga min_ticks enquanto a frame gen esta gerando quadros. */
+            while (((int32_t)pend > lim || now - s->rel_tsc < s->min_ticks) && waited < 40000) {
+              s->fast_n += (int32_t)pend <= lim;   /* (0020) meio ms segurado so pelo piso */
               ((fn_usleep_t)s->fn_usleep)(500); waited += 500;
               for (int q = 0; q < 16; q++) st[q] = 0;
               ((fn_fstat_t)s->fn_flipstatus)(handle, st); pend = (uint32_t)(st[6] >> 32);
+              __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); now = ((uint64_t)hi << 32) | lo;
             }
+            s->rel_tsc = now;
             if (waited) { s->lat_waits++; s->lat_wait_us += waited; if (waited >= 40000) s->lat_timeouts++; }
           }
           s->ring[r].wait_us = waited; s->ring[r].pend_after = pend;
@@ -188,13 +204,10 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
         /* (v1.2.1, do PR #25) o jogo pode voltar sozinho para 30 Hz (missao, menu, legendas): cada par dos nossos quadros fica 4
          * atualizacoes na tela e o limitador segura o jogo em 15 fps. Com frame gen ligada, pede 60 Hz de novo quando o limitador
          * segurou 4 quadros seguidos por 8 ms ou mais, e a cada 300 quadros de qualquer jeito */
-        /* (console p22: a GPU-heavy scene also makes the limiter wait 10-16 ms, and 4 frames at 8 ms fired ~100 times in 90 s.
-         * At 30 Hz every frame waits ~21 ms: now 8 frames in a row of 15 ms or more, and at most once per 60 frames) */
-        s->held_run = held >= 15000 ? s->held_run + 1 : 0;
-        ++s->rate_tick;
-        if (s->fn_fliprate && (s->rate_mode != want || (want == 1 && ((s->held_run >= 8 && s->rate_tick >= 60) || s->rate_tick >= 300)))) {
+        s->held_run = held >= 8000 ? s->held_run + 1 : 0;
+        if (s->fn_fliprate && (s->rate_mode != want || (want == 1 && !s->rate_hooked && (s->held_run >= 4 || ++s->rate_tick >= 300)))) {   /* (0020) com o gancho da taxa o jogo nao volta a 30 Hz */
           s->rc_rate = ((fn_rate_t)s->fn_fliprate)(handle, want == 1 ? 0 : 1);
-          if (s->rate_mode == want && s->held_run >= 8) { s->rate_fix++; s->held_run = 0; }
+          if (s->rate_mode == want && s->held_run >= 4) { s->rate_fix++; s->held_run = 0; }
           s->rate_mode = want; s->rate_set++; s->rate_tick = 0;
         }
         int dup = 1;

@@ -6,7 +6,12 @@
 /* versao de distribuicao: so o MihawkGen (nenhum shader do Lossless.dll no programa). Os outros tipos ficam vazios,
  * e o menu/config nunca os escolhem. */
 #include "../lsfg/lsfg_types.h"
-static const struct lp_pipe LP50, LP65, LP75, LQ50, LPCAP, VGP, LH50;
+static const struct lp_pipe LP50, LP65, LP75, LQ50, VGP, LH50;
+#ifdef WITH_CAP  /* "Capture (test)": no frame gen; dumps colour, raw motion vectors and depth at the flip for the PC bench */
+#include "../lsfg/lsfg_pipe_lpcap.h"
+#else
+static const struct lp_pipe LPCAP;
+#endif
 static struct lp_pipe LG50;   /* Lossless + Guard: vazio ate o pacote do jogador ser carregado (lp_pack_load) */
 /* Carrega /data/lpz/lossless.pack (gerado no PC a partir do Lossless.dll do proprio jogador). 1 = pronto. */
 static int lp_pack_load(const char *path, char *why, size_t whysz) {
@@ -186,6 +191,12 @@ static uint32_t *gpu_ts(uint32_t *at, uint64_t a) {
   return at + 8;
 }
 static int g_prof_pass[24], g_prof_n;   /* perfil por passe: indice do passe de cada marca */
+/* two Guard kernels in the MihawkGen pipe (mklsfg pass modes): 10 = the published vg_guard, 11 = vg_guard_vf (Sharp,
+ * option bit 64). The lists carry one of them: g_sharp says which they were built with. Pipes without mode 11 passes
+ * (Lossless packs) keep their single Guard */
+static int g_sharp;
+static int lp_has_mode(uint32_t m) { for (uint32_t i = 0; i < g_lp->npasses; i++) if (g_lp->passes[i].mode == m) return 1; return 0; }
+static int lp_guard_skip(const struct lp_pass *p) { return (p->mode == 10 && g_sharp) || (p->mode == 11 && !g_sharp); }
 static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *ov, uint32_t *ovn, uint32_t *cap) {
   uint64_t mk = g_va + g_lp->off_mark;
   uint32_t *at = w, v[4], val = 0x1000;
@@ -220,6 +231,7 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
   for (uint32_t i = 0; i < g_lp->npasses; i++) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (solo != (p->mode == 4)) continue;
+    if (lp_guard_skip(p)) continue;
     if (!solo && lp_ov_skip(p)) continue;   /* (0019) */
     if (p->mode == 8 && g_vg_stage >= 2) continue;
     if (p->mode == 9 && g_vg_stage < 2) continue;
@@ -314,6 +326,7 @@ static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
   for (uint32_t i = 0; i < g_lp->npasses; i++) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (p->mode == 4) continue;                          /* so contador+menu (lista "so o jogo") */
+    if (lp_guard_skip(p)) continue;
     if (lp_ov_skip(p)) continue;                         /* (0019) */
     if (p->mode == 8 && g_vg_stage >= 2) continue;
     if (p->mode == 9 && g_vg_stage < 2) continue;

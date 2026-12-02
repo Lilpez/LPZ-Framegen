@@ -4,6 +4,9 @@ set -e
 cd "$(dirname "$0")"
 export RADV_PERFTEST=cswave32 RADV_FORCE_FAMILY=navi21
 export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/radeon_icd.json
+# Mesa >= 25 dropped RADV_FORCE_FAMILY: fake a NAVI21 with the AMD no-op DRM shim (package mesa-drm-shim)
+SHIM=${AMDGPU_SHIM:-/usr/lib/x86_64-linux-gnu/libamdgpu_noop_drm_shim.so}
+[ -f "$SHIM" ] && { export LD_PRELOAD="$SHIM" AMDGPU_GPU_ID=NAVI21; unset RADV_FORCE_FAMILY; }
 c() { # nome spv bindings push spec
   RADV_DEBUG=shaders MESA_SHADER_CACHE_DISABLE=true python3 ../shaders/radvc.py $2 $3 $4 "$5" > $1.txt 2>&1
   python3 ../shaders/disasm2bin.py $1.txt $1.bin

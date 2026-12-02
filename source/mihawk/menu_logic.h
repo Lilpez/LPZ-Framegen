@@ -47,7 +47,11 @@ static const int RES_VAL[] = {50, 55, 60, 65, 67};
 struct settings {
   int fg, modo, res, sharp, fila, fps, c_menu, c_fg, fluxo, preset, gfx, fx, blur;   /* fx: chaves do Guard (1 legenda, 2 borda, 4 textos, 16 zona do carro sem conferencia, 32 sem conferencia geral) */   /* res, sharp, c_menu, c_fg, fluxo: indices; gfx: 0 Performance, 1 Native */
 };
+#ifdef DEFAULT_MGV   /* builds that start on the "Sharp" preset (Guard vectors first) */
+static struct settings g_set = {1, 7, 2, 4, 2, 0, 0, 1, 0, 3, 0, 67, 0};
+#else
 static struct settings g_set = {1, 7, 2, 4, 2, 0, 0, 1, 0, 1, 0, 49, 0};   /* (30/11) padrao: MihawkGen, preset Performance (gerador + personagem + legenda), fila 2, sem FPS na tela */
+#endif
 static const int FLUXO_PCT[] = {50, 65, 75};
 static const char *const MODO_CFG[] = {"mihawk", "lossless", "qualidade", "vetores", "captura", "hibrido", "guard", "mihawkguard"};
 static const char *const MODO_NAME[] = {"MihawkGen (no Guard)", "Lossless", "Lossless Quality", "Game vectors", "Capture (test)", "Lossless + vectors", "Lossless + Guard", "MihawkGen + Guard"};
@@ -63,8 +67,12 @@ static const struct preset PRESETS[] = {
   {"Balanced",    "Best image: all fixes + motion blur.",  "Heavier. Needs SDR.",             23, 2},
   {"Performance", "Lightest: character + subtitle fix.",      "Recommended for most players.",   49, 0},
   {"Custom",      "Your own mix, set in More settings:",   "image fixes, motion blur, sharpness.", -1, 0},   /* (0026) */
+  /* fx 64 = Guard "vectors first": the game's motion vectors are used wherever the point they describe looks the same in
+   * both real frames (the world under a moving camera, signs, road lines at night); elsewhere the Guard checks as usual.
+   * Appended after Custom so the saved preset numbers stay the same */
+  {"Sharp",       "Game vectors wherever they check out.",  "Sharpest motion, a bit heavier. SDR.", 67, 0},
 };
-#define NPRESET 3
+#define NPRESET 4
 #define PRESET_CUSTOM 2
 #define PRESET_PADRAO 1   /* Performance */
 #ifdef NO_LSFG
@@ -78,12 +86,24 @@ static void preset_apply(int i) { if (i != PRESET_CUSTOM) { g_set.fx = PRESETS[i
 static char g_pack_msg[96] = "built in";   /* resultado da carga do pacote (vai para o log) */
 static int lossless_ready(void) { return g_has_lsfg; }
 static int preset_guess(void) {   /* config antigo, sem preset: acha o que bate */
-  for (int i = 0; i < PRESET_CUSTOM; i++) if (PRESETS[i].fx == g_set.fx) return i;
+  for (int i = 0; i < NPRESET; i++) if (i != PRESET_CUSTOM && PRESETS[i].fx == g_set.fx) return i;
   return PRESET_CUSTOM;
 }
 static int g_res_boot = 2, g_gfx_boot;                             /* resolucao com que o jogo abriu */
 static int g_vg_stage = 2;   /* vetores do jogo: 1 = so medir/projetar/preencher (gerado = copia do atual), 2 = completo */
 static int g_vg_hold = 0;    /* vetores do jogo: frame gen segurada ate achar as texturas definitivas */
+#ifdef WITH_CAP
+static const int g_has_cap = 1;  /* "Capture (test)" compiled in (config only: modo=captura): colour, vectors, depth for the PC bench */
+#else
+static const int g_has_cap = 0;
+#endif
+#ifdef DEV_AUTOCAP
+static int g_auto_cap = 1;     /* dev build: automatic capture once per session ("captura_auto=0" turns it off) */
+#else
+static int g_auto_cap = 0;     /* "captura_auto=1": automatic capture once per session (builds with WITH_CAP only) */
+#endif
+static int g_dev_phase, g_dev_modo;   /* automatic capture: 0 waiting, 1 capturing, 2 done; mode to go back to */
+static int g_cap_key;            /* DEV_CAPKEY: L1+R1+Up held 400 ms asks for the capture burst (1 asked, 2 started) */
 static int g_ib = 0;  /* desligado: no PS5 o INDIRECT_BUFFER vindo da lista do jogo travou a abertura */                                   /* lista por INDIRECT_BUFFER (lista_ib=0 desliga) */
 static int g_hdr_opt = 1, g_hdr_boot = 1;   /* "hdr=1": frame gen tambem com o jogo em HDR (experimental; o boot3 le ao abrir o jogo) */
 static int g_vig_boot = 1;   /* o que valia quando o jogo abriu (o boot3 aplica na abertura) */
@@ -100,15 +120,17 @@ static int cfg_int(const char *l, const char *key, int *out) {
   *out = atoi(l + n + 1); return 1;
 }
 static void settings_load(void) {
-  FILE *c = fopen(CFG_PATH, "r"); int have_preset = 0, have_blur = 0;
+  FILE *c = fopen(CFG_PATH, "r"); int have_preset = 0, have_blur = 0, have_fx = 0, old_mgv = 0;
   if (c) {
     char l[128]; int v;
     while (fgets(l, sizeof l, c)) {
       if (cfg_int(l, "frame_gen", &v)) g_set.fg = v != 0;
-      if (!strncmp(l, "modo=", 5)) g_set.modo = !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
+      if (!strncmp(l, "modo=mgvetores", 14)) old_mgv = 1;   /* PR test builds before v1.2: "vectors first" was its own mode; now the Sharp preset */
+      if (!strncmp(l, "modo=", 5)) g_set.modo = old_mgv ? 7 : !strncmp(l + 5, "mihawkguard", 11) ? 7 : !strncmp(l + 5, "guard", 5) ? 6 : !strncmp(l + 5, "hibrido", 7) ? 5 : !strncmp(l + 5, "captura", 7) ? 4 : !strncmp(l + 5, "vetores", 7) ? 3 : !strncmp(l + 5, "qualidade", 9) ? 2 : !strncmp(l + 5, "lossless", 8) ? 1 : 0;
       if (cfg_int(l, "fluxo", &v) && v >= 0 && v < NFLUXO) g_set.fluxo = v;
       if (cfg_int(l, "res_pct", &v)) { if (v > 60) v = 60;   /* (v1.2.1) 65/67% da v1.1 crashavam o jogo */ int best = 0; for (int i = 0; i < NRES; i++) if (abs(RES_VAL[i] - v) < abs(RES_VAL[best] - v)) best = i; g_set.res = best; }
       if (cfg_int(l, "lista_ib", &v)) g_ib = v != 0;
+      if (cfg_int(l, "captura_auto", &v)) g_auto_cap = v != 0;
       if (cfg_int(l, "hdr_mode", &v)) g_hdr_opt = v != 0;   /* (a chave antiga "hdr" e ignorada) */
       if (cfg_int(l, "hdr_guard", &v)) g_hdr_guard = v != 0;
       if (cfg_int(l, "no_vignette", &v)) g_no_vig = v != 0;
@@ -121,17 +143,18 @@ static void settings_load(void) {
       if (cfg_int(l, "fps_na_tela", &v)) g_set.fps = v != 0;
       if (cfg_int(l, "atalho_menu", &v) && v >= 0 && v < NCOMBOS) g_set.c_menu = v;
       if (cfg_int(l, "atalho_fg", &v) && v >= 0 && v < NCOMBOS) g_set.c_fg = v;
-      if (cfg_int(l, "guard_fx", &v) && v >= 0 && v < 64) g_set.fx = v;
+      if (cfg_int(l, "guard_fx", &v) && v >= 0 && v < 128) { g_set.fx = v; have_fx = 1; }
       if (cfg_int(l, "motion_blur", &v) && v >= 0 && v < 4) { g_set.blur = v; have_blur = 1; }
       if (cfg_int(l, "preset_v3", &v) && v >= 0 && v < NPRESET) { g_set.preset = v; have_preset = 1; }   /* (a chave antiga "preset" tinha outra numeracao: ignorada) */
     }
     fclose(c);
   }
   if (g_set.modo == 0) g_set.modo = 7;   /* (v1.2.1) "MihawkGen sem Guard" nao e mais oferecido: quem ficou preso nele (protecao da v1.2) volta ao padrao */
-  if (!g_has_lsfg && g_set.modo != 0 && g_set.modo != 7) g_set.modo = 7;   /* sem Lossless: MihawkGen + Guard */
+  if (!g_has_lsfg && g_set.modo != 0 && g_set.modo != 7 && !(g_set.modo == 4 && g_has_cap)) g_set.modo = 7;   /* sem Lossless: MihawkGen + Guard */
 #ifdef NO_LSFG
-  if (g_set.modo != 0 && g_set.modo != 7 && !(g_set.modo == 6 && g_has_lsfg)) g_set.modo = 7;
+  if (g_set.modo != 0 && g_set.modo != 7 && !(g_set.modo == 6 && g_has_lsfg) && !(g_set.modo == 4 && g_has_cap)) g_set.modo = 7;
 #endif
+  if (old_mgv && !have_fx && !have_preset) { g_set.preset = 3; have_preset = 1; }   /* the Sharp preset (fx 67) */
   if (!have_preset) g_set.preset = preset_guess();
   if (g_set.preset != PRESET_CUSTOM) { int bl = g_set.blur, hb = have_blur; preset_apply(g_set.preset); if (hb) g_set.blur = bl; }
   g_weather_boot = g_weather; g_vig_boot = g_no_vig; g_hdr_boot = g_hdr_opt; g_res_boot = g_set.res; g_gfx_boot = g_set.gfx; g_modo_saved = g_set.modo; g_fluxo_saved = g_set.fluxo;
@@ -396,6 +419,10 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   else g_hold_menu_ms = 0;
   if ((b & cf) == cf) { if (!g_hold_fg_ms) g_hold_fg_ms = now_ms; }
   else g_hold_fg_ms = 0;
+#ifdef DEV_CAPKEY
+  { static uint64_t hold; const uint32_t ck = BT_L1 | BT_R1 | BT_UP;
+    if ((b & ck) == ck) { if (!hold) hold = now_ms; if (now_ms - hold >= 400 && !g_cap_key) g_cap_key = 1; } else hold = 0; }
+#endif
   if (!(b & (cm | cf | cm2))) g_combo_fired = 0;
   if (!g_combo_fired && g_hold_menu_ms && now_ms - g_hold_menu_ms >= 400) {
     g_combo_fired = 1; g_menu_open = !g_menu_open; g_msg[0] = 0; g_page = 0; g_sel = 0;

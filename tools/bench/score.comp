@@ -1,0 +1,30 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// LPZ Framegen bench - per-workgroup error sums of a generated 4K frame against the real one (skip-one reference).
+// out[g*4+0] = sum of squared error (RGB, 0..1), [1] = sum of |error| weighted by the reference's edge strength,
+// [2] = sum of edge weights, [3] = pixels whose error is above 0.1 (visible artefacts). bench.py adds them up.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform texture2D gen;
+layout(binding = 1) uniform texture2D ref;
+layout(std430, binding = 2) writeonly buffer O { float o[]; } outb;
+shared vec4 acc[64];
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+void main() {
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	vec4 v = vec4(0.0);
+	if (p.x < 3840 && p.y < 2160) {
+		vec3 g = texelFetch(gen, p, 0).rgb, r = texelFetch(ref, p, 0).rgb;
+		vec3 e = g - r; float se = dot(e, e) / 3.0, ae = (abs(e.r) + abs(e.g) + abs(e.b)) / 3.0;
+		ivec2 q1 = min(p + ivec2(1, 0), ivec2(3839, 2159)), q2 = min(p + ivec2(0, 1), ivec2(3839, 2159));
+		float lr = luma(r);
+		float w = abs(luma(texelFetch(ref, q1, 0).rgb) - lr) + abs(luma(texelFetch(ref, q2, 0).rgb) - lr);
+		v = vec4(se, ae * w, w, ae > 0.1 ? 1.0 : 0.0);
+	}
+	acc[gl_LocalInvocationIndex] = v;
+	barrier();
+	for (uint s = 32u; s > 0u; s >>= 1) { if (gl_LocalInvocationIndex < s) acc[gl_LocalInvocationIndex] += acc[gl_LocalInvocationIndex + s]; barrier(); }
+	if (gl_LocalInvocationIndex == 0u) {
+		uint g = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+		outb.o[g * 4u] = acc[0].x; outb.o[g * 4u + 1u] = acc[0].y; outb.o[g * 4u + 2u] = acc[0].z; outb.o[g * 4u + 3u] = acc[0].w;
+	}
+}

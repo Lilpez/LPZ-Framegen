@@ -28,7 +28,7 @@ cd = lambda a, b: -(-a // b)
 
 # ---- kernels
 MIHAWK = os.path.join(HERE, '..', 'mihawk')
-EXTRA = {'overlay': (3, [3]), 'menu': (0, [3, 7]), 'ovmenu': (0, [3, 7, 7]), 'boxcopy': (6, [3, 3]), 'raw32': (2, [3, 3]), 'rawmv': (2, [2, 3]), 'rawdp': (2, [2, 3]), 'down4k': (0, [3, 3]), 'rawcol': (2, [2, 3]), 'rawmvf': (2, [2, 3]), 'rawdpf': (2, [2, 3]), 'vg_clear': (2, [7, 7, 7]), 'vg_ext': (2, [2, 2, 2, 2, 7]), 'vg_splat1': (2, [2, 2, 7, 7]), 'vg_splat2': (2, [2, 2, 7, 7, 7]), 'vg_fill_fg': (2, [2, 7, 7, 7]), 'vg_fill_32': (2, [2, 7, 7, 7]), 'vg_fill_16': (2, [2, 7, 7, 7]), 'vg_fill_8': (2, [2, 7, 7, 7]), 'vg_fill_4': (2, [2, 7, 7, 7]), 'vg_fill_2': (2, [2, 7, 7, 7]), 'vg_fill_1': (2, [2, 7, 7, 7]), 'vg_compose': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_hybrid': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3, 7]), 'vg_blur': (2, [2, 2, 7, 7, 3, 2]), 'vg_maska': (2, [0, 2, 2, 2, 7, 7]), 'vg_maskb': (2, [7]), 'vg_maskc': (2, [7]), 'vg_pers': (2, [0, 2, 2, 2, 2, 2, 2, 7, 3]), 'vg_savedp': (2, [2, 3]), 'reccol': (2, [2, 3])}           # kernels do LPZ (contador, menu): push dwords, tipos
+EXTRA = {'overlay': (3, [3]), 'menu': (0, [3, 7]), 'ovmenu': (0, [3, 7, 7]), 'boxcopy': (6, [3, 3]), 'raw32': (2, [3, 3]), 'rawmv': (2, [2, 3]), 'rawdp': (2, [2, 3]), 'down4k': (0, [3, 3]), 'rawcol': (2, [2, 3]), 'rawmvf': (2, [2, 3]), 'rawdpf': (2, [2, 3]), 'vg_clear': (2, [7, 7, 7]), 'vg_ext': (2, [2, 2, 2, 2, 7]), 'vg_splat1': (2, [2, 2, 7, 7]), 'vg_splat2': (2, [2, 2, 7, 7, 7]), 'vg_fill_fg': (2, [2, 7, 7, 7]), 'vg_fill_32': (2, [2, 7, 7, 7]), 'vg_fill_16': (2, [2, 7, 7, 7]), 'vg_fill_8': (2, [2, 7, 7, 7]), 'vg_fill_4': (2, [2, 7, 7, 7]), 'vg_fill_2': (2, [2, 7, 7, 7]), 'vg_fill_1': (2, [2, 7, 7, 7]), 'vg_compose': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_hybrid': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3]), 'vg_guard': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3, 7]), 'vg_guard_vf': (2, [0, 2, 2, 2, 2, 2, 2, 7, 7, 3, 7]),'vg_blur': (2, [2, 2, 7, 7, 3, 2]), 'vg_maska': (2, [0, 2, 2, 2, 7, 7]), 'vg_maskb': (2, [7]), 'vg_maskc': (2, [7]), 'vg_pers': (2, [0, 2, 2, 2, 2, 2, 2, 7, 3]), 'vg_savedp': (2, [2, 3]), 'reccol': (2, [2, 3])}           # kernels do LPZ (contador, menu): push dwords, tipos
 VGDIR = os.path.join(HERE, '..', 'vg', 'out')
 MH_NZ = {}                                   # kernels do MihawkGen: tamanho do grupo em z (conv)
 XPUSH = {}                                   # passe -> push fixos (ate 8 dwords) dos kernels do MihawkGen
@@ -54,10 +54,18 @@ def kernel_info(sid):
         code = open(kpath(sid, 'bin'), 'rb').read(); i = d.find(code[:32]); assert i > 0, sid
     else:                                                            # RADV ajustado (sem LLVM): codigo tirado do cache
         code, i = cache_code(kpath(sid, 'cache'))
-    base = i - 1320
-    w = lambda o: struct.unpack_from('<I', d, o + base)[0]
     dis = txt.split('disasm:', 1)[1]
     assert 'scratch_load' not in dis and 'scratch_store' not in dis, '%s usa scratch flat' % sid
+    # COMPUTE_PGM_RSRC1/2 in the cache header: at 0xcc/0xd0 when the code starts at 1320 (the Mesa that built the committed
+    # shaders), elsewhere in other Mesa versions (26.0: code at 928, words at 216/220). Found by their pattern instead:
+    # RSRC1 with the float-mode/IEEE bits all LPZ shaders have, RSRC2 right after it with a sane user SGPR count.
+    # Exactly one pair must match.
+    cand = [o for o in range(0, i - 8, 4) if (struct.unpack_from('<I', d, o)[0] & 0xffffffc0) == 0x602c0000
+            and 1 <= (struct.unpack_from('<I', d, o + 4)[0] >> 1) & 31 <= 16 and struct.unpack_from('<I', d, o + 4)[0] >> 13 == 0]
+    assert len(cand) == 1, (sid, cand)
+    base = cand[0] - 0xcc
+    assert i != 1320 or base == 0, (sid, base)            # the committed shaders keep their old reading
+    w = lambda o: struct.unpack_from('<I', d, o + base)[0]
     r1, r2 = w(0xcc), w(0xd0)
     scratch = w(200) if r2 & 1 else 0                                # bytes de scratch por wave (transbordo por buffer)
     assert (r2 >> 10) & 1 == 0, sid                                  # sem TG_SIZE
@@ -70,7 +78,7 @@ def kernel_info(sid):
                 movk=len(re.findall(r's_movk_i32 imm:-32768', dis)))
 kernels = []; kidx = {}
 def K(sid):
-    if MIHAWKG and isinstance(sid, int): return 0      # MihawkGen + Guard: nada do Lossless (nem precisa dos arquivos dele)
+    if (MIHAWKG or VG or NONE) and isinstance(sid, int): return 0   # MihawkGen + Guard / vetores do jogo / captura: nada do Lossless (nem precisa dos arquivos dele)
     sid = SID(sid) if isinstance(sid, int) else sid
     if sid not in kidx:
         kidx[sid] = len(kernels); kernels.append(kernel_info(sid))
@@ -125,10 +133,11 @@ for i in range(MIPS):
         delta.append(dict(level=level, e=e, temp1=[IMG(*e) for _ in range(max(3, C))], temp2=[IMG(*e) for _ in range(C)],
                           out1=IMG(e[0], e[1], FMT_RGBA16F), out2=IMG(e[0], e[1], FMT_RGBA16F)))
 
-# ---- passes. mode: 2 = sempre (ao vivo); 5 + h = so na variante de historico h; 4 = lista "so o jogo"
+# ---- passes. mode: 2 = sempre (ao vivo); 5 + h = so na variante de historico h; 4 = lista "so o jogo";
+# 10 / 11 = Guard publicado / Guard do preset Sharp (um ou outro, conforme o bit 64 das chaves)
 passes = []
 def P(sid, gx, gy, binds, mode=2):
-    if MIHAWKG and isinstance(sid, int): return   # passes do Lossless
+    if (MIHAWKG or VG or NONE) and isinstance(sid, int): return   # passes do Lossless
     passes.append(dict(k=K(sid), gx=gx, gy=gy, binds=binds, mode=mode))
 g = lambda n, s: (n + (1 << s) - 1) >> s
 
@@ -280,8 +289,8 @@ if HYB:    # depois do generate do Lossless: so as bordas de profundidade sao re
     PREVD = IMG(MW, MH, FMT_R32F)
     EWH = [0xEEEE0001, 0xEEEE0002]
     Bf = lambda i: ('B', i)
-    def V(name, binds, w=MW, h=MH):
-        passes.append(dict(k=K(name), gx=cd(w, 8), gy=cd(h, 8), binds=binds, mode=2, push=list(EWH)))
+    def V(name, binds, w=MW, h=MH, mode=2):
+        passes.append(dict(k=K(name), gx=cd(w, 8), gy=cd(h, 8), binds=binds, mode=mode, push=list(EWH)))
     if False:     # (vg_pers fora do pipe: trocar o fundo pelo vetor quebrava as sombras) MIHAWKGEN + PERSONAGEM (30/11): o gerador puro + um passe so na personagem; sem projecao, sem Guard
         DUM = IMG(MW, 8, FMT_R32F, lin=True)               # o vg_clear so zera as medidas (as 8 primeiras linhas dele)
         V('vg_clear', [Bf(DUM), Bf(DUM), Bf(EXTB)], 8, 1)
@@ -296,7 +305,11 @@ if HYB:    # depois do generate do Lossless: so as bordas de profundidade sao re
         V('vg_maska', [SAMP_EDGE, T(-20), T(-21), T(-22), Bf(EXTB), Bf(b)], 288, 162)
         V('vg_maskb', [Bf(b)], 288, 162)
         V('vg_maskc', [Bf(b)], 288, 162)
-        V('vg_guard', [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(b), Bf(EXTB), S(GAME_GEN), ('B', -11)], W, H)   # -11: buffer do menu (chaves na palavra 12)
+        GB = [SAMP_EDGE, T(GAME_PREV), T(GAME_CUR), T(-20), T(-21), T(PREVD), T(-22), Bf(b), Bf(EXTB), S(GAME_GEN), ('B', -11)]   # -11: buffer do menu (chaves na palavra 12)
+        # two Guard kernels, one in the list at a time: mode 10 = the published vg_guard (every preset but Sharp),
+        # mode 11 = vg_guard_vf (Sharp, option bit 64). The injector rebuilds the lists when bit 64 changes
+        V('vg_guard', GB, W, H, 10)
+        V('vg_guard_vf', GB, W, H, 11)
         V('vg_blur', [T(-20), T(-22), Bf(EXTB), ('B', -11), S(GAME_GEN), T(-21)], W, H)   # motion blur no gerado (liga pelos bits 8-9 da palavra 12)
     VG_TAIL = lambda: V('vg_savedp', [T(-21), S(PREVD)])
     # gravacao (diagnostico), 640x360 cada, memoria propria (o que ficasse no espaco reusado seria sobrescrito no quadro
@@ -438,5 +451,5 @@ if os.environ.get('LSFG_PACK', '0') == '1':   # pacote binario do pipe (o elf pu
     print('pacote: %d bytes (cabecalho %d)' % (len(head) + len(body), len(head)))
 img_total = sum(im['size'] for im in images)
 print('kernels', len(kernels), 'codigo', len(code), 'imagens', len(images), '%.1f MiB' % (img_total / 2 ** 20), 'passes', NPASS,
-      'por quadro', sum(1 for p in passes if p['mode'] in (2, 5)), 'consts', len(CONSTS))
+      'por quadro', sum(1 for p in passes if p['mode'] in (2, 5, 10)), 'consts', len(CONSTS))
 print('fluxo %dx%d' % (flow_w, flow_h), 'layout', {k: hex(v) for k, v in L.items()}, '-> %.1f MiB' % (L['TOTAL'] / 2 ** 20))

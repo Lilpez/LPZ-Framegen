@@ -34,6 +34,9 @@ static void notify(const char *msg) {
   sceNotificationSend(0xFE, true, buf);
 }
 #define BASE            0x400000UL
+#ifndef LPZ_VERSION
+#define LPZ_VERSION "dev"   /* build.sh passes the git version */
+#endif
 #define HEAP_IMM        (BASE + 0x3e0fb70)   /* b8 50350000 (Pro) bb 802d0000 (base) */
 #define HEAP_CREATED    (BASE + 0xe3d1f20)   /* qword: paginas do heap, 0 ate ser criado */
 #define HEAP_PAGES_STOCK 0x2d80u             /* 728 MB em paginas de 64 KB */
@@ -95,6 +98,8 @@ static int lpz_copyout(pid_t pid, intptr_t a, void *b, size_t n) { return game_l
 #define kernel_proc_copyout lpz_copyout
 static int write_code(pid_t pid, intptr_t addr, const void *buf, size_t len) {
   if (!kernel_proc_copyin(pid, buf, addr, len)) return 0;
+  uint8_t probe;   /* process gone or address not mapped: do not touch its memory map */
+  if (kernel_proc_copyout(pid, addr, &probe, 1)) return -1;
   intptr_t pg = addr & ~0x3fffL; size_t n = ((addr + len + 0x3fff) & ~0x3fffL) - pg;
   int old = kernel_get_vmem_protection(pid, pg, n);
   if (kernel_mprotect(pid, pg, n, PROT_READ | PROT_WRITE | PROT_EXEC)) return -1;
@@ -237,9 +242,10 @@ static void apply_fix_group(pid_t pid, const struct fix_site *s, int n, const ch
 }
 int main(void) {
   mkdir("/data/lpz", 0777);
+  rename("/data/lpz/boot3.txt", "/data/lpz/boot3_anterior.txt");   /* keep the last launch's log: this one waits for the next */
   g_log = fopen("/data/lpz/boot3.txt", "w"); if (!g_log) return 1;
   setvbuf(g_log, NULL, _IONBF, 0);
-  fprintf(g_log, "lpz framegen boot3: esperando o jogo abrir\n");
+  fprintf(g_log, "lpz framegen boot3 %s: esperando o jogo abrir\n", LPZ_VERSION);
   if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close the game and run again"); return 1; }
 #ifndef WAIT_FOREVER
   notify("LPZ Framegen: ready. Start the game");
@@ -253,15 +259,21 @@ int main(void) {
   if (pid <= 0) { fprintf(g_log, "o jogo nao abriu em 10 min (o launcher dispara de novo)\n"); fclose(g_log); return 1; }   /* (0003) sem aviso: nao e erro */
   fprintf(g_log, "pid=%d achado em %ld ms\n", pid, ms_now() - start);
   int r = 0, tries = 0;
+  int idle = 0;
   for (; tries < 5000; tries++) {                       /* ate ~5 s de tentativas */
     if (game_leaving(pid)) { r = 0; break; }          /* (0008) o jogo fechou no meio */
+    /* while the game is still being created (eboot not mapped yet) only LOOK at its memory: stopping and resuming a
+     * process that is still loading, 1000 times a second, is the likeliest cause of the console hanging at game launch.
+     * The process is frozen once, when its code is there and the patch can go in. */
+    uint8_t pr[10];
+    if (kernel_proc_copyout(pid, HEAP_IMM, pr, sizeof pr) || (pr[0] == 0 && pr[5] == 0)) { idle++; usleep(1000); continue; }
     int frozen = !kill(pid, SIGSTOP);
     r = try_patch(pid);
     if (frozen) kill(pid, SIGCONT);
     if (r != 0) break;
     usleep(1000);
   }
-  fprintf(g_log, "resultado=%d tentativas=%d\n", r, tries);
+  fprintf(g_log, "resultado=%d tentativas=%d (sem congelar, esperando o eboot: %d)\n", r, tries, idle);
   if (r != 0 && !game_leaving(pid)) { int frozen = !kill(pid, SIGSTOP);         /* correcoes do jogo (do desbloqueador) */
     apply_fix_group(pid, CLOSE_FIX, 1, "close_fix (fechar o jogo)");
 #ifdef LPZ_SKIP_INTRO

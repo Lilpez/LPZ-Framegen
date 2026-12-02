@@ -175,6 +175,12 @@ static uint32_t *gpu_ts(uint32_t *at, uint64_t a) {
   return at + 8;
 }
 static int g_prof_pass[24], g_prof_n;   /* perfil por passe: indice do passe de cada marca */
+/* two Guard kernels in the MihawkGen pipe (mklsfg pass modes): 10 = the published vg_guard, 11 = vg_guard_vf (Sharp,
+ * option bit 64). The lists carry one of them: g_sharp says which they were built with. Pipes without mode 11 passes
+ * (Lossless packs) keep their single Guard */
+static int g_sharp;
+static int lp_has_mode(uint32_t m) { for (uint32_t i = 0; i < g_lp->npasses; i++) if (g_lp->passes[i].mode == m) return 1; return 0; }
+static int lp_guard_skip(const struct lp_pass *p) { return (p->mode == 10 && g_sharp) || (p->mode == 11 && !g_sharp); }
 static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *ov, uint32_t *ovn, uint32_t *cap) {
   uint64_t mk = g_va + g_lp->off_mark;
   uint32_t *at = w, v[4], val = 0x1000;
@@ -199,6 +205,7 @@ static uint32_t lp_build_stream(uint32_t *w, int k, int h, int solo, uint32_t *o
   for (uint32_t i = 0; i < g_lp->npasses; i++) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (solo != (p->mode == 4)) continue;
+    if (lp_guard_skip(p)) continue;
     if (p->mode == 8 && g_vg_stage >= 2) continue;
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5 + h) continue;
@@ -283,6 +290,7 @@ static uint32_t lp_build_dbl(uint32_t *w, int k, uint32_t *ov) {
   for (uint32_t i = 0; i < g_lp->npasses; i++) {
     const struct lp_pass *p = &g_lp->passes[i];
     if (p->mode == 4) continue;                          /* so contador+menu (lista "so o jogo") */
+    if (lp_guard_skip(p)) continue;
     if (p->mode == 8 && g_vg_stage >= 2) continue;
     if (p->mode == 9 && g_vg_stage < 2) continue;
     if (p->mode >= 5 && p->mode <= 7 && p->mode != 5) continue;

@@ -2,7 +2,8 @@
 
     python tools/bench/mgbench.py --capture console-tests/cap1/cap3_ [--out DIR] [--fx N] [--blur 0-3] [--set FILE:OLD=>NEW ...]
 
---fx is the Guard option word (menu_logic.h): 49 Performance (default), 23 Balanced, 67 Sharp (vectors first)
+--fx is the Guard option word (menu_logic.h): 49 Performance (default), 23 Balanced, 67 Sharp (vectors first,
+its own kernel vg_guard_vf)
 
 The pass list is source/mihawk/mkpipe.py's (the same one the PS5 runs), with the network's SPIR-V from source/mihawk and
 the v1.2 Guard chain (block mask, Guard, optional motion blur) from source/vg compiled like tools/bench/bench.py. UI passes (counter, menu, box copies, snapshot) are
@@ -81,7 +82,8 @@ def main(argv=None):
         V('vg_clear', 'B:DUM,B:DUM,B:EXTB', '1 1 %d,%d' % (RW, RH)); V('vg_ext', 'T:MV2,T:DP2,T:DP0,T:DPZ,B:EXTB')
         V('vg_maska', 'S,T:MV2,T:DP2,T:H2,B:EXTB,B:MSK', gm); V('vg_maskb', 'B:MSK', gm); V('vg_maskc', 'B:MSK', gm)
         g4s = '%d %d %d,%d' % (g4[0], g4[1], RW, RH)
-        V('vg_guard', 'S,T:C0,T:C2,T:MV2,T:DP2,T:DP0,T:H2,B:MSK,B:EXTB,I:GEN,B:UI', g4s)
+        gk = 'vg_guard_vf' if (a.fx & 64) and not (a.fx & 32) else 'vg_guard'   # as the injector's want_sharp(): Sharp runs its own kernel
+        V(gk, 'S,T:C0,T:C2,T:MV2,T:DP2,T:DP0,T:H2,B:MSK,B:EXTB,I:GEN,B:UI', g4s)
         if a.blur: V('vg_blur', 'T:MV2,T:H2,B:EXTB,B:UI,I:GEN,T:DP2', g4s)
     crop = tuple(int(v) for v in a.crop.split(','))
     L.append('pass %s 240 135 0,0,0 S,T:C0,T:NET,T:C2,I:SBS' % spv['sbs'])

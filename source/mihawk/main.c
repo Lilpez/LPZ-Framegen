@@ -444,8 +444,12 @@ static int ext_fits(const struct lp_pipe *p) {
   int p60 = p == &LH50 || p == &LG50 || p == &MG;
   return g_ext_w[0] <= (p60 ? 2304u : 2580u) && g_ext_h[0] <= (p60 ? 1296u : 1452u);
 }
+/* Sharp: vg_guard_vf in the lists, only while its rules would run (bit 64, SDR, not Performance: VF in the shader) and
+ * the pipe carries it. Any other options word runs the published vg_guard */
+static int want_sharp(void) { uint32_t w = FXWORD(); return (w & 0xC0000020u) == 0u && (w & 64u) && lp_has_mode(11); }
 static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   g_va = s->va; g_lp = LP_PIPES[s->pipe_kind - 1];
+  g_sharp = want_sharp();
   g_vg_hold = 0;
   if (g_lp->need_ext && !g_ext_addr[0] && !ext_scan(pid, f)) { fprintf(f, "vetores do jogo: texturas nao achadas\n"); return 0; }
   if (g_lp->need_ext && !ext_ready()) {                 /* tela de carregamento: as texturas ainda sao provisorias */
@@ -475,8 +479,8 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
     s->slot_words[6 + k] = lp_build_stream((uint32_t *)(streams + (6 + k) * MH_STREAM_SLOT), k, 0, 1, s->slot_ov[6 + k], &ovn, s->slot_cap[6 + k]);
   }
   s->off_stream = g_lp->off_stream; s->off_ui = g_lp->off_ui; s->nvar = LP_NVAR; s->solo0 = 6;
-  fprintf(f, "LSFG listas: %u %u %u / %u %u %u  so jogo %u %u palavras (fluxo %dx%d)\n", s->slot_words[0], s->slot_words[1], s->slot_words[2],
-          s->slot_words[3], s->slot_words[4], s->slot_words[5], s->slot_words[6], s->slot_words[7], g_lp->flow_w, g_lp->flow_h);
+  fprintf(f, "LSFG listas: %u %u %u / %u %u %u  so jogo %u %u palavras (fluxo %dx%d) guard=%s\n", s->slot_words[0], s->slot_words[1], s->slot_words[2],
+          s->slot_words[3], s->slot_words[4], s->slot_words[5], s->slot_words[6], s->slot_words[7], g_lp->flow_w, g_lp->flow_h, g_sharp ? "vg_guard_vf" : "vg_guard");
   int big = 0; for (int i = 0; i < 8; i++) if (s->slot_words[i] * 4 > MH_STREAM_SLOT) big = 1;
   static uint8_t zero[0x10000];
   int ok = !big &&
@@ -672,6 +676,7 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
   uint64_t tbl_bytes = 2ULL * LP_NVAR * g_lp->npasses * (uint64_t)g_lp->table_sz;
   uint8_t *tables = calloc(1, tbl_bytes), *streams = calloc(1, 8 * MH_STREAM_SLOT);
   if (!tables || !streams) { free(tables); free(streams); return 0; }
+  int sharp_was = g_sharp; g_sharp = want_sharp();     /* the lists are built for the Guard the options ask for now */
   for (int k = 0; k < 2; k++) for (int h = 0; h < LP_NVAR; h++) for (uint32_t p = 0; p < g_lp->npasses; p++)
     lp_build_table((uint32_t *)(tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + p) * (uint64_t)g_lp->table_sz), &g_lp->passes[p], k);
   int ok = upload(pid, g_va + g_lp->off_tables, tables, tbl_bytes, f, "tabelas") == 0;
@@ -686,6 +691,7 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
     if (ok && s->pipe_kind == 9) lp_dbl_setup(pid, f, s);
     if (ok) pipe_publish(pid, s);
   }
+  if (!ok || !g_lp->need_ext) g_sharp = sharp_was;     /* lists not replaced: they still carry the old Guard */
   free(tables); free(streams);
   return ok;
 }
@@ -1032,6 +1038,14 @@ int main(void) {
                                     fprintf(f, "t=%d ciclo de preset (DEV_CYCLE): fx=%#x\n", t, CYC[ci]); }
         } }
 #endif
+      /* Sharp switched on or off (menu, web page, config, HDR): the lists get the other Guard kernel. Until then the running
+       * one is safe with the new word: vg_guard ignores bit 64, and vg_guard_vf without it runs the published rules */
+      if (s.stage == 5 && !g_vg_hold && s.pipe_kind >= 1 && s.pipe_kind <= LP_NPIPES && g_lp == LP_PIPES[s.pipe_kind - 1] && g_lp->need_ext
+          && want_sharp() != g_sharp) {
+        int r = lsfg_rebuild(pid, f, &s);
+        fprintf(f, "t=%d Guard trocado para %s: listas refeitas ok=%d\n", t, g_sharp ? "vg_guard_vf (Sharp)" : "vg_guard", r);
+        RD();
+      }
       if (t % 5 == 2) enforce_needs(pid, f, s.calls);   /* outro patch mexeu em resolucao / motion blur? devolve */
       {   /* rasgo na tela: o jogo pode pedir troca sem vsync; a rotina no jogo troca por vsync (arquivo /data/lpz/sem_vsync desliga) */
         static uint32_t last_fm = 0xffffffffu, last_fv = 0xffffffffu;

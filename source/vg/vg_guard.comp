@@ -16,7 +16,7 @@ layout(binding = 5) uniform texture2D pdt;     // profundidade do quadro anterio
 layout(binding = 6) uniform texture2D uit;     // camada do HUD do jogo (4K, fundo preto)
 layout(std430, binding = 7) readonly buffer MSK { uint m[]; } msk;   // mascara em blocos de 8x8 (vg_maskc), a partir de 800000
 layout(std430, binding = 8) readonly buffer EXTB { uint e[]; } ext;
-layout(std430, binding = 10) readonly buffer UI { uint w[]; } ui;   // chaves do menu (palavra 12): 1 legenda, 2 faixa preta na borda, 4 textos que passam, 16 zona do carro sem conferencia, 32 sem conferencia geral (Performance), 64 vetores primeiro (Sharp)
+layout(std430, binding = 10) readonly buffer UI { uint w[]; } ui;   // chaves do menu (palavra 12): 1 legenda, 2 faixa preta na borda, 4 textos que passam, 16 zona do carro sem conferencia, 32 sem conferencia geral (Performance)
 layout(binding = 9, rgba8) uniform image2D outi;                // 3o buffer: entra o do Lossless, sai o final   // 3o buffer de tela
 const vec2 OS = vec2(3840.0, 2160.0);
 vec3 samp4k(texture2D t, vec2 o) { return textureLod(sampler2D(t, samp), (o + 0.5) / OS, 0.0).rgb; }
@@ -51,10 +51,6 @@ void main() {
 	bool NOV = (F & 0x40000000u) != 0u;   // SEM VETORES (HDR, 30/11): em HDR a textura de vetores do jogo nao serve; so o que usa profundidade e a camada do HUD
 	bool LEG = (F & 1u) != 0u, BORDA = (F & 2u) != 0u && !NOV, UNIF = (F & 4u) != 0u && !NOV, ZONA = (F & 16u) != 0u;
 	bool LEVE = NOV || (F & 32u) != 0u;   // PERFORMANCE: so personagem, legenda e luz em volta do HUD; a conferencia geral nao roda
-	/* VECTORS FIRST (64, preset Sharp): the game's vector is trusted wherever the point it describes looks the same in both real
-	 * frames, everywhere on screen (the night road line the generator breaks into dots, signs it doubles when turning, the
-	 * prompt drawn over the character); the masks below only skip "far from edges", which is where those are */
-	bool VF = (F & 64u) != 0u && !NOV && !LEVE;
 	{   // HUD: o translucido (fundo do mapa) fica com o gerador; o OPACO (letra da legenda, icones) e o quadro atual (parado, exato)
 		vec4 hu = texelFetch(uit, o, 0);
 		if (max(hu.a, maxc(hu.rgb)) > 0.02) {
@@ -109,7 +105,7 @@ void main() {
 			}
 		}
 	}
-	if ((mk & 7u) == 0u && !UNIF && !VF) return;
+	if ((mk & 7u) == 0u && !UNIF) return;
 	if (LEVE && (mk & 3u) == 0u) return;
 	// PERSONAGEM, SO A SILHUETA (unica mudanca sobre o Guard publicado, 30/11). O Guard publicado DECIDE pixel a pixel
 	// comparando cores; na cabeca/cabelo a decisao fica no limite e muda de um quadro para o outro (flicker). Aqui o pixel
@@ -184,9 +180,9 @@ void main() {
 	// (v1.2.1) Performance: a conferencia geral roda SO nos blocos da personagem (limpa a borda da cabeca/cabelo ao girar a
 	// camera, como no Balanced); no resto da tela fica o gerador. Sem vetores (HDR) continua sem.
 	if (LEVE && (NOV || (mk & 1u) == 0u)) return;
-	if (ZONA && !VF && o.x > 960 && o.x < 2880 && o.y > 1188) return;
-	if ((mk & 4u) == 0u && !UNIF && !VF) return;   // longe de bordas (mascara): o pixel do gerador fica como esta
-	if (!VF) {
+	if (ZONA && o.x > 960 && o.x < 2880 && o.y > 1188) return;
+	if ((mk & 4u) == 0u && !UNIF) return;   // longe de bordas (mascara): o pixel do gerador fica como esta
+	{
 		vec2 m0 = texelFetch(mvt, ri, 0).xy * k; float d00 = texelFetch(dpt, ri, 0).x;
 		float rr0 = clamp(length(m0) * 1.0 + 6.0, 6.0, 160.0);
 		bool near = false;
@@ -228,29 +224,6 @@ void main() {
 		}
 		if (!near) return;                                      // longe de bordas: o pixel do Lossless fica como esta
 	}
-	if (VF) {
-		/* VECTORS FIRST, quick answer first (console p22: running the whole check on every pixel cost ~4 ms): the pixel's own
-		 * vector. If its two samples agree and no depth edge is within 2 render px, they are the frame - no source search.
-		 * Only the rest (edges, things moving on their own, foliage) goes through the full check below */
-		vec2 mf0 = texelFetch(mvt, ri, 0).xy * k;
-		vec2 cf = (r - mf0 * (1.0 - T) + 0.5) / s - 0.5, pf = (r + mf0 * T + 0.5) / s - 0.5;
-		if (all(greaterThanEqual(cf, vec2(1.0))) && all(lessThan(cf, OS - 2.0)) && all(greaterThanEqual(pf, vec2(1.0))) && all(lessThan(pf, OS - 2.0))
-		    && hudat(cf) < 0.02 && hudat(pf) < 0.02) {
-			vec3 a = samp4k(curt, cf), b = samp4k(prevt, pf);
-			if (maxc(abs(a - b)) < 0.03 + 0.08 * maxc(max(a, b))) {
-				float d0 = texelFetch(dpt, ri, 0).x; bool edge = false;
-				for (int j = 0; j < 8 && !edge; j++) {
-					ivec2 q = clamp(ri + ivec2(j < 4 ? (j == 0 ? 1 : j == 1 ? -1 : 0) : (j == 4 ? 2 : j == 5 ? -2 : 0), j < 4 ? (j == 2 ? 1 : j == 3 ? -1 : 0) : (j == 6 ? 2 : j == 7 ? -2 : 0)), ivec2(0), ivec2(RW - 1, RH - 1));
-					float dq = texelFetch(dpt, q, 0).x;
-					edge = dq > d0 * 1.25 + 1e-6 || d0 > dq * 1.25 + 1e-6;
-				}
-				// in the previous frame the point must not have been behind something (its depth there is not much closer)
-				if (!edge && texelFetch(pdt, clamp(ivec2(round(r + mf0 * T)), ivec2(0), ivec2(RW - 1, RH - 1)), 0).x <= d0 * 1.15 + 1e-5) {
-					imageStore(outi, o, vec4((a + b) * 0.5, 1.0)); return;
-				}
-			}
-		}
-	}
 	// de que ponto do quadro atual vem este pixel (sem os passes de projecao): ponto fixo sp = r - v(sp) * (1 - T)
 	vec2 mh = vec2(0.0); float dh = 0.0;
 	{
@@ -287,122 +260,6 @@ void main() {
 	bool pin = all(greaterThanEqual(po, vec2(1.0))) && all(lessThan(po, OS - 2.0)) && all(greaterThanEqual(pr, vec2(0.0))) && all(lessThan(pr, vec2(RW - 1, RH - 1)));
 	c_ok = c_ok && cin && hudat(co) < 0.02;                 // nao buscar pixel em cima do HUD
 	p_ok = p_ok && pin && hudat(po) < 0.02;
-	if (VF) {
-		/* VECTORS FIRST (ported from the LPZ PR's vg_guard_vf onto the v1.2 Guard; mh is the v1.2 source search above).
-		 * Where the vector is consistent its sample is the frame; elsewhere the colour boxes decide, as the published Guard */
-		vec3 cs = samp4k(curt, co), ps = samp4k(prevt, po);
-		float tolV = 0.03 + 0.08 * maxc(max(cs, ps));
-		/* the v1.2 source search (3 steps from this pixel's own vector) does not settle near the edge of something moving
-		 * across the screen (a road sign while turning: torn in two on the bench). Where its vector does not check out, the
-		 * search starts again from 6 vectors on each of two rings, 24 and 56 render px around (a sign moves far between frames); a start that SETTLES (the vector at the source point is the
-		 * one that leads there) and makes both real frames agree replaces it. Settling is required: a vector that merely
-		 * matches colours by chance (inside the text of a prompt) is not the motion of anything there */
-		vec3 Gs = imageLoad(outi, o).rgb;   // the generator's pixel: if it already matches one of the two samples, nothing to repair
-		if ((mk & 4u) != 0u && !(c_ok && p_ok && maxc(abs(cs - ps)) < tolV) && maxc(abs(Gs - cs)) > 0.08 && maxc(abs(Gs - ps)) > 0.08) {   // only where motion differs nearby (mask) and the generator made something else
-			ivec2 lmx = ivec2(RW - 1, RH - 1); float eb = 1e9; vec2 mbest = mh; float dbest = dh;
-			for (int j = 0; j < 12; j++) {
-				float an = float(j % 6) * 1.0472 + float(j / 6) * 0.5236, rad = j < 6 ? 24.0 : 56.0;
-				ivec2 q0 = clamp(ri + ivec2(round(vec2(cos(an), sin(an)) * rad)), ivec2(0), lmx);
-				vec2 m = texelFetch(mvt, q0, 0).xy * k; ivec2 sq = q0;
-				if (length(m - mh) < 1.0) continue;   // same motion as the pixel's own: nothing new to try
-				for (int it = 0; it < 3; it++) { sq = clamp(ivec2(round(r - m * (1.0 - T))), ivec2(0), lmx); m = texelFetch(mvt, sq, 0).xy * k; }
-				if (length(r - m * (1.0 - T) - vec2(sq)) > 1.0 || length(m - mh) < 1.0) continue;
-				vec2 cof = (r - m * (1.0 - T) + 0.5) / s - 0.5, pof = (r + m * T + 0.5) / s - 0.5;
-				if (any(lessThan(cof, vec2(1.0))) || any(greaterThanEqual(cof, OS - 2.0)) || any(lessThan(pof, vec2(1.0))) || any(greaterThanEqual(pof, OS - 2.0))) continue;
-				if (hudat(cof) >= 0.02 || hudat(pof) >= 0.02) continue;
-				float dq = texelFetch(dpt, sq, 0).x;
-				if (texelFetch(pdt, clamp(ivec2(round(r + m * T)), ivec2(0), lmx), 0).x > dq * 1.15 + 1e-5) continue;   // covered in the previous frame
-				vec3 a = samp4k(curt, cof), b = samp4k(prevt, pof);
-				float e = maxc(abs(a - b));
-				if (e < 0.03 + 0.08 * maxc(max(a, b)) && e < eb) { eb = e; mbest = m; dbest = dq; }
-			}
-			if (eb < 1e8) {
-				mh = mbest; dh = dbest;
-				cr = r - mh * (1.0 - T); pr = r + mh * T; co = (cr + 0.5) / s - 0.5; po = (pr + 0.5) / s - 0.5;
-				cri = clamp(ivec2(round(cr)), ivec2(0), lmx); pri = clamp(ivec2(round(pr)), ivec2(0), lmx);
-				c_ok = true; p_ok = true; cin = true; pin = true;
-				cs = samp4k(curt, co); ps = samp4k(prevt, po); tolV = 0.03 + 0.08 * maxc(max(cs, ps));
-			}
-		}
-		bool consistent = c_ok && p_ok && maxc(abs(cs - ps)) < tolV;
-		vec3 c0 = texelFetch(curt, o, 0).rgb, p0 = texelFetch(prevt, o, 0).rgb;   // (loaded after the search: fewer registers live in it)
-		/* never on an outline: within 2 render pixels of a depth edge the vector texture (render size, coarser than 4K) mixes
-		 * the character's motion and the background's; an edge pixel moved by the wrong one leaves an echo of the outline */
-		const ivec2 EDGE[8] = ivec2[8](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
-		float dc = texelFetch(dpt, ri, 0).x;
-		for (int j = 0; j < 8 && consistent; j++) {
-			float dq = texelFetch(dpt, clamp(ri + EDGE[j], ivec2(0), ivec2(RW - 1, RH - 1)), 0).x;
-			if (dq > dc * 1.25 + 1e-6 || dc > dq * 1.25 + 1e-6) consistent = false;
-		}
-		/* riding with the camera (the shadow under a car the camera follows): this spot and the two spots the vector points to
-		 * are each far steadier over time than they differ from one another. There the real frames agree: show what they show */
-		float contrast = maxc(abs(cs - c0));
-		float steady = max(maxc(abs(c0 - p0)), max(maxc(abs(cs - samp4k(prevt, co))), maxc(abs(ps - samp4k(curt, po)))));
-		bool locked = contrast > 0.06 && steady < 0.35 * contrast && length(mh) > 3.0;
-		/* carried by something closer (a shadow moves with the car above it, not with the road under it): the motion of the
-		 * nearest closer object around (rings 16 and 48 render px) is tried; if the point then matches in both frames, it moves so */
-		bool carried = false; vec3 carriedc = vec3(0.0);
-		if (!consistent && !locked && c_ok) {
-			float dbest = dh * 1.2 + 1e-6; vec2 mf = vec2(0.0); bool found = false;
-			for (int j = 0; j < 16; j++) {
-				float an = float(j & 7) * 0.7854, rad = j < 8 ? 16.0 : 48.0;
-				ivec2 q = clamp(ivec2(round(r + vec2(cos(an), sin(an)) * rad)), ivec2(0), ivec2(RW - 1, RH - 1));
-				float dq = texelFetch(dpt, q, 0).x;
-				if (dq > dbest) { dbest = dq; mf = texelFetch(mvt, q, 0).xy * k; found = true; }
-			}
-			if (found && length(mf - mh) > 2.0) {
-				vec2 cof = (r - mf * (1.0 - T) + 0.5) / s - 0.5, pof = (r + mf * T + 0.5) / s - 0.5;
-				bool inside = all(greaterThanEqual(cof, vec2(1.0))) && all(lessThan(cof, OS - 2.0)) && all(greaterThanEqual(pof, vec2(1.0))) && all(lessThan(pof, OS - 2.0));
-				vec3 csf = samp4k(curt, cof), psf = samp4k(prevt, pof);
-				if (inside && maxc(abs(csf - psf)) < 0.03 + 0.08 * maxc(max(csf, psf))) { carried = true; carriedc = (csf + psf) * 0.5; }
-			}
-		}
-		/* drawn over the scene (the "BREAK IN" prompt that follows the car door over the character): the surface under it barely
-		 * moves, yet its two vector spots look nothing alike, because the overlay slid across it. Any blend tears the white text
-		 * into lines crawling over a dark shirt: the newer frame's spot is taken, and the prompt jumps whole */
-		bool overlay = !consistent && !locked && !carried && c_ok && p_ok && length(mh) < 24.0 && maxc(abs(cs - ps)) > 0.35;
-		if (locked) consistent = false;
-		bool inC = false, inP = false, inS = false;
-		const float TOL = 0.045;
-		if (!consistent) {
-			vec3 G = imageLoad(outi, o).rgb;
-			vec3 cmn = vec3(1.0), cmx = vec3(0.0), pmn = vec3(1.0), pmx = vec3(0.0);
-			for (int j = 0; j < 9; j++) {
-				vec2 off = vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5;
-				vec3 a = samp4k(curt, co + off), b = samp4k(prevt, po + off);
-				cmn = min(cmn, a); cmx = max(cmx, a); pmn = min(pmn, b); pmx = max(pmx, b);
-			}
-			inC = all(greaterThanEqual(G, cmn - TOL)) && all(lessThanEqual(G, cmx + TOL));
-			inP = all(greaterThanEqual(G, pmn - TOL)) && all(lessThanEqual(G, pmx + TOL));
-			cmn = vec3(1.0); cmx = vec3(0.0); pmn = vec3(1.0); pmx = vec3(0.0);   // same registers: the same spot in both frames
-			for (int j = 0; j < 9; j++) {
-				vec2 off = vec2(o) + vec2(float(j % 3 - 1), float(j / 3 - 1)) * 1.5;
-				vec3 a = samp4k(curt, off), b = samp4k(prevt, off);
-				cmn = min(cmn, a); cmx = max(cmx, a); pmn = min(pmn, b); pmx = max(pmx, b);
-			}
-			inS = all(greaterThanEqual(G, cmn - TOL)) && all(lessThanEqual(G, cmx + TOL)) && all(greaterThanEqual(G, pmn - TOL)) && all(lessThanEqual(G, pmx + TOL));
-		}
-		bool judge = c_ok || p_ok;
-		/* hair (its depth dithers between neighbours and it has no vectors of its own): moved with the head, sharp, from the frame
-		 * that checks out. Uncovered background (c_ok != p_ok): the frame that shows it */
-		float hd0 = texelFetch(dpt, cri, 0).x; int hflips = 0;
-		for (int j = 0; j < 4; j++) {
-			ivec2 q = clamp(cri + ivec2(j == 0 ? 1 : j == 1 ? -1 : 0, j == 2 ? 1 : j == 3 ? -1 : 0), ivec2(0), ivec2(RW - 1, RH - 1));
-			float dq = texelFetch(dpt, q, 0).x;
-			if (dq > hd0 * 1.3 + 1e-6 || hd0 > dq * 1.3 + 1e-6) hflips++;
-		}
-		bool hair = judge && hflips >= 3;
-		bool bad = consistent || hair || (c_ok != p_ok) || (judge && !((c_ok && inC) || (p_ok && inP) || inS));
-		vec3 res = bad ? (c_ok ? cs : ps) : imageLoad(outi, o).rgb;
-		if (carried) res = carriedc;
-		else if (overlay) res = cs;
-		else if (locked) res = (c0 + p0) * 0.5;
-		/* a sample off the screen (the road arriving from the bottom edge under a followed car), or nothing checks out, but both
-		 * real frames show the same here: show that, not the generator's guess (streaks, a ghost bumper) */
-		else if ((!cin || !pin) && maxc(abs(c0 - p0)) < 0.05) res = (c0 + p0) * 0.5;
-		else if (!judge && maxc(abs(c0 - p0)) < 0.04) res = (c0 + p0) * 0.5;
-		imageStore(outi, o, vec4(res, 1.0)); return;
-	}
 	if (!(c_ok || p_ok)) return;                                // nao da para conferir: fica o do gerador (ja esta no buffer)
 	vec3 G = imageLoad(outi, o).rgb;                            // o pixel que o gerador fez
 	const float TOL = 0.045;

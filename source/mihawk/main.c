@@ -541,12 +541,18 @@ static void disp_settle(pid_t pid, FILE *f) {
   disp_read(pid, &a);
   fprintf(f, "tela do jogo nao firmou em 2 min (formato %u, reset %u, 3o buffer %u): seguindo assim mesmo\n", a.fmt, a.reset, a.cave);
 }
+/* (perf) secao "piramide do anterior" da lista que lp_build_stream acabou de montar (0 = sem secao) */
+static void pyr_slot(struct mh_state *s, int slot) {
+  s->slot_pyr[slot][0] = g_pyr_sec[0]; s->slot_pyr[slot][1] = g_pyr_sec[1];
+  if (g_pyr_sec[1]) s->pyr_w0 = g_pyr_w0;
+}
 /* publica no estado do jogo as listas (slots) e liga (stage 5) */
 static struct disp_id g_disp0; static int g_disp0_ok;   /* (0040) tela do jogo lida junto com g_game */
 static void pipe_publish(pid_t pid, struct mh_state *s) {
   if (fg_stopped(pid)) return;   /* (0040) nao religa (stage 5) uma rotina que ja parou: ela devolveria a memoria de novo */
 #define PUB(field) kernel_proc_copyin(pid, &s->field, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, field), sizeof s->field)
   PUB(slot_words); PUB(slot_ov); PUB(slot_rc); PUB(slot_cap); PUB(off_stream); PUB(off_ui); PUB(nvar); PUB(solo0); PUB(pipe_kind);
+  PUB(slot_pyr); PUB(pyr_w0);   /* (perf) */
   s->dbl_pend_max = g_set.fila > 0 ? (uint32_t)g_set.fila : 4;   /* quadro extra: so com a fila ate o nivel normal */
   PUB(off_dbl); PUB(dbl_words); PUB(dbl_ov); PUB(gen_idx2); PUB(dbl_ticks); PUB(dbl_pend_max); PUB(dbl_on);
   uint32_t z = 0; kernel_proc_copyin(pid, &z, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, hist), 4);
@@ -643,12 +649,13 @@ static int lsfg_upload(pid_t pid, FILE *f, struct mh_state *s) {
   for (int k = 0; k < 2; k++) for (int h = 0; h < LP_NVAR; h++) for (uint32_t p = 0; p < g_lp->npasses; p++)
     lp_build_table((uint32_t *)(tables + ((uint64_t)(k * LP_NVAR + h) * g_lp->npasses + p) * (uint64_t)g_lp->table_sz), &g_lp->passes[p], k);
   memset(s->slot_words, 0, sizeof s->slot_words); memset(s->slot_ov, 0, sizeof s->slot_ov); memset(s->slot_rc, 0, sizeof s->slot_rc);
-  memset(s->slot_cap, 0, sizeof s->slot_cap);
+  memset(s->slot_cap, 0, sizeof s->slot_cap); memset(s->slot_pyr, 0, sizeof s->slot_pyr);
   for (int k = 0; k < 2; k++) {
     uint32_t ovn;
     for (int h = 0; h < LP_NVAR; h++) {
       int slot = k * LP_NVAR + h;
       s->slot_words[slot] = lp_build_stream((uint32_t *)(streams + slot * MH_STREAM_SLOT), k, h, 0, s->slot_ov[slot], &ovn, s->slot_cap[slot]);
+      pyr_slot(s, slot);
     }
     s->slot_words[6 + k] = lp_build_stream((uint32_t *)(streams + (6 + k) * MH_STREAM_SLOT), k, 0, 1, s->slot_ov[6 + k], &ovn, s->slot_cap[6 + k]);
   }
@@ -687,7 +694,7 @@ static int pipe_upload(pid_t pid, FILE *f, struct mh_state *s) {
     for (int k = 0; k < 2; k++)
       for (int p = 0; p < MP_NPASSES; p++) build_table((uint32_t *)(tables + k * 0x10000 + p * 0x300), &MP_PASSES[p], k);
     memset(s->slot_words, 0, sizeof s->slot_words); memset(s->slot_ov, 0, sizeof s->slot_ov); memset(s->slot_rc, 0, sizeof s->slot_rc);
-    memset(s->slot_cap, 0, sizeof s->slot_cap);
+    memset(s->slot_cap, 0, sizeof s->slot_cap); memset(s->slot_pyr, 0, sizeof s->slot_pyr);
     s->slot_words[0] = build_stream((uint32_t *)streams, 0, 0, 0);
     s->slot_words[1] = build_stream((uint32_t *)(streams + MH_STREAM_SLOT), 1, 0, 0);
     s->slot_words[2] = build_stream((uint32_t *)(streams + 2 * MH_STREAM_SLOT), 0, 1, 0);
@@ -717,6 +724,8 @@ static int pipe_upload(pid_t pid, FILE *f, struct mh_state *s) {
 }
 /* protecao contra queda na montagem de um modo: marcador com o tipo; apagado depois de 15 s gerando quadros */
 #define MODE_GUARD "/data/lpz/modo_em_teste"
+#define SYNC_MARK "/data/lpz/sync_em_teste"   /* (perf) sessoes seguidas com a sincronizacao leve que nao chegaram a 300 quadros */
+static int g_sync_ok;
 static int g_guard_msg = -2, g_guard_on, g_guard_t = -1; static uint64_t g_guard_frames;
 static void guard_set(uint32_t kind) {
   FILE *gm = fopen(MODE_GUARD, "w"); if (gm) { fprintf(gm, "%u\n", kind); fclose(gm); }
@@ -857,7 +866,8 @@ static int lsfg_rebuild(pid_t pid, FILE *f, struct mh_state *s) {
     for (int k = 0; k < 2; k++) {
       uint32_t ovn;
       for (int h = 0; h < LP_NVAR; h++) { int slot = k * LP_NVAR + h;
-        s->slot_words[slot] = lp_build_stream((uint32_t *)(streams + slot * MH_STREAM_SLOT), k, h, 0, s->slot_ov[slot], &ovn, s->slot_cap[slot]); }
+        s->slot_words[slot] = lp_build_stream((uint32_t *)(streams + slot * MH_STREAM_SLOT), k, h, 0, s->slot_ov[slot], &ovn, s->slot_cap[slot]);
+        pyr_slot(s, slot); }
       s->slot_words[6 + k] = lp_build_stream((uint32_t *)(streams + (6 + k) * MH_STREAM_SLOT), k, 0, 1, s->slot_ov[6 + k], &ovn, s->slot_cap[6 + k]);
     }
     ok = upload(pid, g_va + g_lp->off_stream, streams, 8 * MH_STREAM_SLOT, f, "listas") == 0;
@@ -1125,6 +1135,16 @@ int main(void) {
     if (*(uint64_t *)st0 != MH_MAGIC) for (size_t i = 0; i < sizeof st0; i++) stbusy |= st0[i];
     if (stbusy) { fprintf(f, "area do estado (%#llx) em uso por outro patch\n", (unsigned long long)MH_STATE_ADDR); fclose(f);
       notify("LPZ: 60 FPS off - another mod uses the memory LPZ needs. The game runs at 30 FPS"); return 1; } }
+  /* (perf) sincronizacao leve: o marcador conta as sessoes seguidas que nao chegaram a 300 quadros gerados com ela. Uma GPU
+   * travada pela espera mais curta cai logo no comeco; com 2 seguidas volta para a espera completa (sync_rapido=0). Fechar
+   * o jogo cedo de proposito conta uma vez so: a proxima sessao que passa dos 300 quadros zera. */
+  if (g_sync_fast) {
+    int nf = 0; FILE *m = fopen(SYNC_MARK, "r"); if (m) { if (fscanf(m, "%d", &nf) != 1) nf = 0; fclose(m); }
+    if (nf >= 2) { g_sync_fast = 0; settings_save(); remove(SYNC_MARK); fprintf(f, "sincronizacao leve: %d sessoes seguidas cairam cedo, desligada (sync_rapido=0)\n", nf); }
+    else { m = fopen(SYNC_MARK, "w"); if (m) { fprintf(m, "%d\n", nf + 1); fclose(m); } }
+  } else remove(SYNC_MARK);
+  s.pyr_gap = g_pyr_cache ? (uint64_t)(120.0 * 1000.0 * g_tsc_mhz) : 0;   /* (perf) flips mais espacados que 120 ms: pausa, recomeca */
+  fprintf(f, "sincronizacao entre passes: %s; piramide do anterior reaproveitada: %s\n", g_sync_fast ? "leve" : "completa (antiga)", g_pyr_cache ? "sim" : "nao");
   /* monta tudo antes de tocar no jogo */
   if (kernel_proc_copyin(pid, &s, MH_STATE_ADDR, sizeof s)) { fprintf(f, "falha estado\n"); fclose(f); return 1; }
   _Static_assert(sizeof BLOB <= MH_BLOB_MAX && MH_BLOB_MAX <= EH_BLOB_MAX, "rotina grande demais");
@@ -1312,6 +1332,8 @@ int main(void) {
       if (g_guard_on && t - g_guard_t >= 15 && s.stage == 5 && s.gen_frames + s.solo_frames > g_guard_frames + 300) { remove(MODE_GUARD); g_guard_on = 0; fprintf(f, "protecao: modo %u ok\n", s.pipe_kind); }
       if (!g_guard_on && g_guard_t < 0) { g_guard_t = t; g_guard_frames = s.gen_frames + s.solo_frames; g_guard_on = 1; }
       if (t == 30 && g_ib && s.gen_frames + s.solo_frames > 300) { remove("/data/lpz/ib_em_teste"); fprintf(f, "lista por ponteiro: ok\n"); }
+      if (g_sync_fast && !g_sync_ok && s.gen_frames + s.solo_frames > 300) { remove(SYNC_MARK); g_sync_ok = 1; fprintf(f, "sincronizacao leve: ok (%lu quadros)\n", (unsigned long)(s.gen_frames + s.solo_frames)); }   /* (perf) */
+      if (t == 60 || t == 300) fprintf(f, "t=%d piramide do anterior reaproveitada em %u de %lu quadros gerados\n", t, s.pyr_skips, (unsigned long)s.gen_frames);   /* (perf) */
       if (g_hdr) { FILE *hv = fopen("/data/lpz/hdr_com_vetores", "rb"); int arq = hv != NULL; if (hv) fclose(hv);   /* (0041/0044) */
         /* (0044) TESTADO 03/12 (test43): em HDR nem a 2304x1296 (mesmo descritor do SDR) traz vetores - com eles a imagem fica
          * toda chuviscada (a sessao principal ja tinha visto: lida crua e cena). Em HDR os vetores ficam DESLIGADOS como na

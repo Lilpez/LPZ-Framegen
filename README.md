@@ -231,6 +231,17 @@ Nothing to set up: if HDR is on in the PS5 settings, LPZ just works in HDR (10-b
 
 Settings are saved in `/data/lpz/config.txt`. Logs are in `/data/lpz/*.txt`.
 
+### Performance options (test build)
+
+Two lines in `/data/lpz/config.txt`, both on (`1`) by default:
+
+| Option | What it does |
+| --- | --- |
+| `sync_rapido` | Lighter wait between GPU passes. A pass waits only for the passes it depends on, and the GPU's L2 cache is no longer written back and emptied after every pass (once per list instead of about 55 times). Set to `0` to go back to the old behavior. If two sessions in a row end before 300 generated frames, LPZ turns it off by itself and says so in `LPZ_LOG.txt`. |
+| `cache_piramide` | The downscaled copy of the previous frame is reused from the previous list instead of being rebuilt every frame. It is rebuilt after a pause, a loading screen or a skipped frame. `LPZ_LOG.txt` shows how often it was reused. Set to `0` to turn it off. |
+
+Also gone: two full-size copies of the menu area that ran every frame and were never read.
+
 ## What testers asked for
 
 | Request | Status |

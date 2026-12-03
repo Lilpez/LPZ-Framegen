@@ -99,7 +99,12 @@ static __attribute__((noinline)) int mh_live(struct mh_state *s, struct agc_cb *
       if (s->cap_req && !solo) { s->cap_req = 0; s->cap_done++; }
       else dst[co] = 0xc0001000u | ((cl - 2) << 16);                   /* NOP que pula a secao */
     } }
-  if (!solo) s->hist++;
+  if (!dbl && !solo) { uint32_t po = s->slot_pyr[slot][0], pl = s->slot_pyr[slot][1];   /* (perf) piramide do anterior */
+    if (po && pl >= 2 && po + pl <= n) {           /* sempre grava um dos dois: na lista por ponteiro o NOP ficaria */
+      uint32_t ok = s->pyr_ok[idx ^ 1];
+      dst[po] = ok ? 0xc0001000u | ((pl - 2) << 16) : s->pyr_w0; s->pyr_skips += ok;
+    } }
+  if (!solo) { s->hist++; s->pyr_ok[idx] = 1; }    /* (perf) a piramide deste buffer acabou de ser feita */
   if (s->use_ib) {                                 /* INDIRECT_BUFFER: 4 palavras na lista do jogo */
     __asm__ volatile("sfence" ::: "memory");
     w[0] = 0xc0023f00u; w[1] = (uint32_t)src_va; w[2] = (uint32_t)(src_va >> 32) & 0xffffu; w[3] = n | (1u << 23);
@@ -113,6 +118,7 @@ static __attribute__((noinline)) void mh_copy(struct mh_state *s) {
     const uint64_t *src = (const uint64_t *)s->stg; uint64_t *dst = (uint64_t *)(s->va + s->copy_off);
     for (uint64_t i = 0; i < s->copy_len / 8; i++) dst[i] = src[i];
   }
+  s->pyr_ok[0] = s->pyr_ok[1] = 0;   /* (perf) o injetor mexeu na memoria: a piramide guardada nao vale mais */
   s->copy_done = s->copy_seq;
 }
 static __attribute__((noinline)) void mh_teardown(struct mh_state *s) {
@@ -163,6 +169,10 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
     if (s->stage == 0) mh_setup(s);
     else if (s->stage == 3 && s->copy_seq != s->copy_done) mh_copy(s);
     else if (s->stage == 5 && !s->req_stop) {
+      { uint32_t lo, hi; __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi)); uint64_t now = ((uint64_t)hi << 32) | lo;   /* (perf) */
+        if (now - s->pyr_tsc > s->pyr_gap) s->pyr_ok[0] = s->pyr_ok[1] = 0;   /* pausa/carregamento (ou cache desligado) */
+        s->pyr_tsc = now;
+        if (idx >= 0 && idx <= 1) s->pyr_ok[idx] = 0; }   /* o jogo acabou de desenhar neste buffer; so a lista ao vivo religa */
       if (s->copy_seq != s->copy_done) mh_copy(s);   /* envio com a frame gen ligada (tabelas refeitas) */
       if (s->mode == 1) mh_snapshot(s, idx);
       else {

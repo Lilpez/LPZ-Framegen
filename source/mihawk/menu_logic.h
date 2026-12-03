@@ -85,6 +85,10 @@ static int g_res_boot = 2, g_gfx_boot;                             /* resolucao 
 static int g_vg_stage = 2;   /* vetores do jogo: 1 = so medir/projetar/preencher (gerado = copia do atual), 2 = completo */
 static int g_vg_hold = 0;    /* vetores do jogo: frame gen segurada ate achar as texturas definitivas */
 static int g_ib = 0;  /* desligado: no PS5 o INDIRECT_BUFFER vindo da lista do jogo travou a abertura */                                   /* lista por INDIRECT_BUFFER (lista_ib=0 desliga) */
+/* (perf) sync_rapido=1: entre passes so espera o passe anterior quando depende dele, e sem esvaziar o cache L2 da GPU
+ * (antes: espera completa + L2 gravado e invalidado depois de CADA passe). sync_rapido=0 volta ao jeito antigo.
+ * cache_piramide=1: a piramide (down/pool) do quadro anterior e reaproveitada da lista anterior em vez de refeita. */
+static int g_sync_fast = 1, g_pyr_cache = 1;
 static int g_hdr_opt = 1, g_hdr_boot = 1;   /* "hdr=1": frame gen tambem com o jogo em HDR (experimental; o boot3 le ao abrir o jogo) */
 static int g_vig_boot = 1;   /* o que valia quando o jogo abriu (o boot3 aplica na abertura) */
 static int g_hdr_guard = 1, g_no_vig = 1, g_weather = 1, g_weather_boot = 1, g_network = 1;   /* (0012) g_network: 0 = sem pagina e sem report */   /* (0004) g_weather: correcao de clima embutida */
@@ -114,6 +118,8 @@ static void settings_load(void) {
       if (cfg_int(l, "fluxo", &v) && v >= 0 && v < NFLUXO) g_set.fluxo = v;
       if (cfg_int(l, "res_pct", &v)) { if (v > 60) v = 60;   /* (v1.2.1) 65/67% da v1.1 crashavam o jogo */ int best = 0; for (int i = 0; i < NRES; i++) if (abs(RES_VAL[i] - v) < abs(RES_VAL[best] - v)) best = i; g_set.res = best; }
       if (cfg_int(l, "lista_ib", &v)) g_ib = v != 0;
+      if (cfg_int(l, "sync_rapido", &v)) g_sync_fast = v != 0;     /* (perf) */
+      if (cfg_int(l, "cache_piramide", &v)) g_pyr_cache = v != 0;  /* (perf) */
       if (cfg_int(l, "hdr_mode", &v)) g_hdr_opt = 1;   /* (0036) sempre experimental: hdr_mode=0 antigo ignorado (e regravado 1) */
       if (cfg_int(l, "hdr_guard", &v)) g_hdr_guard = v != 0;
       if (cfg_int(l, "no_vignette", &v)) g_no_vig = v != 0;
@@ -145,8 +151,8 @@ static void settings_load(void) {
 static void settings_save(void) {
   FILE *c = fopen(CFG_PATH, "w");
   if (c) {
-    fprintf(c, "frame_gen=%d\npreset_v3=%d\nguard_fx=%d\nmotion_blur=%d\nmodo=%s\nres_pct=%d\ngfx_leve=%d\nnitidez=%d\nfila_max=%d\nfps_na_tela=%d\natalho_menu=%d\natalho_fg=%d\nfluxo=%d\nlista_ib=%d\nvg_etapa=%d\nhdr_mode=%d\nhdr_guard=%d\nno_vignette=%d\nweather_fix=%d\nnetwork=%d\n",
-            g_set.fg, g_set.preset, g_set.fx, g_set.blur, MODO_CFG[g_modo_saved], RES_VAL[g_set.res], !g_set.gfx, g_set.sharp, g_set.fila, g_set.fps, g_set.c_menu, g_set.c_fg, g_fluxo_saved, g_ib, g_vg_stage, g_hdr_opt, g_hdr_guard, g_no_vig, g_weather, g_network);
+    fprintf(c, "frame_gen=%d\npreset_v3=%d\nguard_fx=%d\nmotion_blur=%d\nmodo=%s\nres_pct=%d\ngfx_leve=%d\nnitidez=%d\nfila_max=%d\nfps_na_tela=%d\natalho_menu=%d\natalho_fg=%d\nfluxo=%d\nlista_ib=%d\nvg_etapa=%d\nhdr_mode=%d\nhdr_guard=%d\nno_vignette=%d\nweather_fix=%d\nnetwork=%d\nsync_rapido=%d\ncache_piramide=%d\n",
+            g_set.fg, g_set.preset, g_set.fx, g_set.blur, MODO_CFG[g_modo_saved], RES_VAL[g_set.res], !g_set.gfx, g_set.sharp, g_set.fila, g_set.fps, g_set.c_menu, g_set.c_fg, g_fluxo_saved, g_ib, g_vg_stage, g_hdr_opt, g_hdr_guard, g_no_vig, g_weather, g_network, g_sync_fast, g_pyr_cache);
     fclose(c);
   }
 }

@@ -80,6 +80,12 @@ struct mh_state {
   uint64_t disp_buf0, disp_buf1;
   uint32_t disp_reset, disp_fmt, disp_trip, disp_pad;
   uint8_t ui[MH_UI_BYTES];               /* copiado para va + MH_OFF_UI a cada quadro */
+  /* (perf) piramide do quadro anterior reaproveitada. Cada lista ao vivo tem uma secao [slot_pyr[slot][0], +[1]) que refaz a
+   * piramide do ANTERIOR; o blob troca a 1a palavra dela por um NOP que pula a secao quando pyr_ok[outro buffer] = 1 (a
+   * piramide dele foi feita pela lista que o teve como ATUAL e o buffer nao mudou desde entao), ou devolve pyr_w0.
+   * pyr_ok zera: quadro sem lista ao vivo, envio do injetor (mh_copy), intervalo entre flips > pyr_gap (rdtsc; 0 = desligado) */
+  uint32_t slot_pyr[8][2], pyr_w0, pyr_ok[2], pyr_skips;
+  uint64_t pyr_tsc, pyr_gap;
 };
 #define MH_STG_SIZE 0x100000ULL
 #define MH_DBL_SLOT 0x10000ULL

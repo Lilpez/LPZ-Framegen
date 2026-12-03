@@ -115,7 +115,8 @@ static void upgrade_clean(void) {
   if (f) { if (fgets(v, sizeof v, f)) v[strcspn(v, "\r\n")] = 0; fclose(f); }
   if (!strcmp(v, LPZ_VERSION)) return;
   static const char *const junk[] = {"/data/lpz/sem_vsync", "/data/lpz/hdr_sem_guard", "/data/lpz/quadro_extra", "/data/lpz/gravar",
-    "/data/lpz/capturar", "/data/lpz/diag_texturas", "/data/lpz/ib_em_teste", "/data/lpz/modo_em_teste", "/data/lpz/update.txt"};
+    "/data/lpz/capturar", "/data/lpz/diag_texturas", "/data/lpz/ib_em_teste", "/data/lpz/modo_em_teste", "/data/lpz/update.txt",
+    "/data/lpz/sync_em_teste"};   /* (perf) contagem da sincronizacao leve recomeca a cada versao */
   int n = 0; for (size_t i = 0; i < sizeof junk / sizeof junk[0]; i++) if (!remove(junk[i])) n++;
   if (!access("/data/lpz/config.txt", F_OK)) {
     settings_load();                                   /* (ja corrige: resolucao ate 60%, modo sem Guard -> padrao) */

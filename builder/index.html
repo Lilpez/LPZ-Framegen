@@ -174,7 +174,7 @@ _ids = sorted(int(f[:-4]) for f in os.listdir('/lpz/lsfg/spv')) if os.path.isdir
     say("Building the pack…"); bar(0.9); await tick();
     const res = py.runPython(`
 import os, sys, runpy, io, contextlib
-os.environ.update(LSFG_PSBC='1', LSFG_PSBC_DIR='/lpz/sb', LSFG_GUARD='1', LSFG_PACK='1', LSFG_NAME='LG50')
+os.environ.update(LSFG_PSBC='1', LSFG_PSBC_DIR='/lpz/sb', LSFG_GUARD='0', LSFG_PACK='1', LSFG_NAME='LG50')
 for m in ('binds', 'spvinfo', 'cache2bin'): sys.modules.pop(m, None)
 os.chdir('/lpz/lsfg'); sys.argv = ['mklsfg.py']; _o = io.StringIO()
 try:

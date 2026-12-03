@@ -94,6 +94,9 @@ static int lpz_copyout(pid_t pid, intptr_t a, void *b, size_t n) {
 }
 #define kernel_proc_copyin lpz_copyin
 #define kernel_proc_copyout lpz_copyout
+#ifdef LPZ_FOCUS_PAUSE
+#include "focus_monitor.h"   /* use the guarded process-memory wrappers above */
+#endif
 #include "menu_logic.h"
 #define WEB_IN_GAME 1
 #include "web_menu.h"   /* (v1.2.1) o menu no navegador: http://<IP do PS5>:7979, muda na hora */
@@ -1029,6 +1032,13 @@ int main(void) {
     else if (gst[0] > 3) notify("LPZ Framegen: another tool (a mod menu or patch) uses the memory LPZ needs. Frame generation not started");
     else notify("LPZ Framegen: the game display was not prepared. Close the game and open it again");
     return 1; }
+#ifdef LPZ_FOCUS_PAUSE
+  struct focus_watch focus_watch;
+  if (!focus_watch_init(&focus_watch, f)) {
+    fprintf(f, "focus preflight failed; refusing frame generation\n");
+    fclose(f); return 1;
+  }
+#endif
   /* (0019) piso de tempo por entrega do jogo: 28 ms em rdtsc (o jogo e 30 FPS = 33 ms; 60 FPS = velocidade 2x) */
   if (!g_tsc_mhz) { uint64_t a0 = rd_tsc(); usleep(200000); g_tsc_mhz = (rd_tsc() - a0) / 200000.0; }
   g_min_ticks = s.fn_usleep && access("/data/lpz/sem_piso", F_OK) ? (uint64_t)(28.0 * 1000.0 * g_tsc_mhz) : 0;   /* ligado pelo ov_update */
@@ -1154,6 +1164,9 @@ int main(void) {
       if (g_web < 0 && t % 2 == 0) web_open();       /* (o launcher solta a porta ao disparar o injetor) */
       for (int q = 0; q < 100; q++) {                /* controle: 100 leituras por segundo */
         if (g_web >= 0) web_poll(10); else usleep(10000);   /* espera atendendo a pagina */
+#ifdef LPZ_FOCUS_PAUSE
+        if (q % 5 == 0) focus_watch_tick(&focus_watch, pid, f);
+#endif
         if (g_gone_pid == pid) break;                 /* (0007) o jogo esta fechando: nao toca mais nele */
         if (g_game_paused) {                          /* (0008) parado/suspenso (repouso): so confere o estado, sem tocar */
           int st = game_state(pid); if (st == 2) { g_gone_pid = pid; break; } if (st == 1) continue; g_game_paused = 0; }

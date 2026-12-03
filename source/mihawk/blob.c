@@ -154,7 +154,11 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
   struct mh_state *s = (struct mh_state *)MH_STATE_ADDR;
   s->calls++;
   if (s->magic == MH_MAGIC) { s->game_flip_mode = mode; if (s->force_vsync && (mode == 2 || mode == 3 || mode == 6)) mode = 1; }   /* sem rasgo: troca so no vsync */
-  if (s->magic == MH_MAGIC) {
+  if (s->magic == MH_MAGIC
+#ifdef LPZ_FOCUS_PAUSE
+      && !__atomic_load_n(&s->focus_pause, __ATOMIC_ACQUIRE)
+#endif
+     ) {
     if (s->stage == 0) mh_setup(s);
     else if (s->stage == 3 && s->copy_seq != s->copy_done) mh_copy(s);
     else if (s->stage == 5 && !s->req_stop) {

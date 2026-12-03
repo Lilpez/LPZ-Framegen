@@ -43,6 +43,8 @@
 
   <div class="card">
     <h2>1. Choose your Lossless.dll</h2>
+    <label><input id="guard" type="checkbox" checked> Use Guard (recommended upstream default)</label>
+    <p class="small">Uncheck for a pure LSFG pack. This may reduce motion artifacts on some setups; test it before relying on it.</p>
     <div id="drop"><strong>Drop Lossless.dll here</strong><span>or click to choose the file</span></div>
     <input id="file" type="file" accept=".dll" hidden>
     <div id="bar"><i></i></div>
@@ -129,6 +131,7 @@ function countMagic(b, m) {   // (0014) quantas vezes os 4 bytes aparecem no arq
 }
 async function build(file) {
   pack = null; $("save").disabled = true; $("log").textContent = ""; $("packinfo").textContent = ""; bar(0);
+  const useGuard = $("guard").checked;
   if (!py || !psbc) { if (bootErr) say(bootErr, "bad"); else say("The builder is still loading. Try again in a moment.", "warn"); return; }   /* (0033) */
   try {
     say("Reading " + file.name + "…"); await tick();
@@ -170,11 +173,11 @@ _ids = sorted(int(f[:-4]) for f in os.listdir('/lpz/lsfg/spv')) if os.path.isdir
       k++;
     }
     log("Compiled " + k + " shaders for the PS5.");
-    // 3) monta o pipe Lossless + Guard e grava o pacote
+    // 3) monta o pipe Lossless com o modo Guard escolhido e grava o pacote
     say("Building the pack…"); bar(0.9); await tick();
     const res = py.runPython(`
 import os, sys, runpy, io, contextlib
-os.environ.update(LSFG_PSBC='1', LSFG_PSBC_DIR='/lpz/sb', LSFG_GUARD='1', LSFG_PACK='1', LSFG_NAME='LG50')
+os.environ.update(LSFG_PSBC='1', LSFG_PSBC_DIR='/lpz/sb', LSFG_GUARD='${useGuard ? 1 : 0}', LSFG_PACK='1', LSFG_NAME='LG50')
 for m in ('binds', 'spvinfo', 'cache2bin'): sys.modules.pop(m, None)
 os.chdir('/lpz/lsfg'); sys.argv = ['mklsfg.py']; _o = io.StringIO()
 try:
@@ -188,7 +191,7 @@ except BaseException as e:
     pack = py.FS.readFile("/lpz/lsfg/lsfg_pipe_lg50.pack");
     const h = await crypto.subtle.digest("SHA-256", pack); const hex = Array.from(new Uint8Array(h)).map(x => x.toString(16).padStart(2, "0")).join("").slice(0, 12);
     bar(1); say("Done. Your pack is ready.", "ok");
-    $("packinfo").textContent = "lossless.pack  ·  " + pack.length.toLocaleString() + " bytes  ·  check " + hex;
+    $("packinfo").textContent = "lossless.pack  ·  " + (useGuard ? "Guard" : "pure LSFG") + "  ·  " + pack.length.toLocaleString() + " bytes  ·  check " + hex;
     $("save").disabled = false;
   } catch (e) { bar(0); say(String(e.message || e), "bad"); }
 }

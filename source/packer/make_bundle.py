@@ -4,6 +4,7 @@ saem do Lossless.dll do proprio jogador, dentro do navegador. Rodar na pasta fg_
 import zipfile, io, base64, os, hashlib
 arqs = [l.strip() for l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'arquivos_lidos.txt')) if l.strip() and not l.startswith('..') and not l.startswith('lsfg/spv')]
 arqs += ['lsfg/mklsfg.py', 'lsfg/binds.py', 'lsfg/spvinfo.py', 'lsfg/cache2bin.py']
+arqs += ['mihawk/menu.bin', 'mihawk/menu.cache', 'mihawk/menu.txt']  # pure LSFG uses the text menu
 arqs = [a for a in arqs if a != 'lsfg/extract.py']
 buf = io.BytesIO()
 with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as z:

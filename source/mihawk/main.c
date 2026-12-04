@@ -1391,18 +1391,23 @@ int main(void) {
       if (s.stage == 5) trip_sample(&s);
       if (t % 30 == 0) trip_report(f, t, &s);
       { /* (0006) frequencia real da tela: a frame gen e feita para 60 Hz; em 120 Hz o ritmo quebra (issue #42) */
-        static uint64_t vb0; static int vt0 = -1, hz_logged, hz120_warned;
+        /* (0043) issues #75 e #82: dividia pelos ciclos do laco (t), que nao sao segundos: uma busca de texturas de 6 s
+         * dentro de um ciclo dava "158 Hz" numa tela de 60 Hz e o aviso de 120 Hz saia sem motivo. Agora divide pelo
+         * tempo real (CLOCK_MONOTONIC), e o aviso so sai com duas medidas seguidas acima de 90 Hz */
+        static uint64_t vb0; static int vt0 = -1, hz_logged, hz120_warned, hz_high; static double vs0;
+        struct timespec hts; clock_gettime(CLOCK_MONOTONIC, &hts); double vnow = hts.tv_sec + hts.tv_nsec / 1e9;
         if (s.vbl_count && (vt0 < 0 || t - vt0 >= 5)) {
-          if (vt0 >= 0 && s.vbl_count > vb0) {
-            double hz = (double)(s.vbl_count - vb0) / (t - vt0); g_diag.hz = (int)(hz + 0.5);   /* (0011) */
-            if (!hz_logged || (hz > 90) != (hz_logged > 90)) { fprintf(f, "t=%d tela: %.0f Hz\n", t, hz); hz_logged = (int)hz; }
-            if (hz > 90 && !hz120_warned) { hz120_warned = 1;
+          if (vt0 >= 0 && s.vbl_count > vb0 && vnow - vs0 >= 4.0) {
+            double hz = (double)(s.vbl_count - vb0) / (vnow - vs0); g_diag.hz = (int)(hz + 0.5);   /* (0011) */
+            hz_high = hz > 90 ? hz_high + 1 : 0;
+            if (!hz_logged || (hz > 90) != (hz_logged > 90)) { fprintf(f, "t=%d tela: %.0f Hz (%lu vblanks em %.1f s)\n", t, hz, (unsigned long)(s.vbl_count - vb0), vnow - vs0); hz_logged = (int)hz; }
+            if (hz_high >= 2 && !hz120_warned) { hz120_warned = 1;
               /* (0049) issue #75: o VI-Patch v1.9.1 vem com "120 Hz" ligado por padrao e poe a tela em 120 Hz mesmo com o
                * 120 Hz desligado nas configuracoes do PS5; o aviso antigo mandava mexer no PS5 e nao resolvia */
               if (vi_on("120 Hz")) { fprintf(f, "  (VI-Patch com 120 Hz ligado)\n"); notify("LPZ: VI-Patch's 120 Hz option is on. Turn it off in VI-Patch for smooth 60 FPS"); }
               else notify("LPZ: your PS5 outputs 120 Hz. Set video output to 60 Hz for smooth 60 FPS"); }
           }
-          vb0 = s.vbl_count; vt0 = t;
+          vb0 = s.vbl_count; vt0 = t; vs0 = vnow;
         } }
       if (t % 30 == 5 && s.pipe_kind >= 1 && g_lp->scr_wave) {    /* registrador de scratch do jogo (guardado pela lista) */
         uint32_t tr = 0xdeadbeef; kernel_proc_copyout(pid, s.va + g_lp->off_mark + 0x100, &tr, 4);

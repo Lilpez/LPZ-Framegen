@@ -20,7 +20,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <ps5/kernel.h>
-#include "../shared/lpz_notify.h"   /* (0043) notificacao com rc no log e pedido do kernel de reserva */
+#include "../shared/lpz_notify.h"
 #ifdef FOUR_BUF
 #include "cave4.h"   /* versao Private: 3o e 4o buffer (quadro extra quando o jogo atrasa) */
 #else

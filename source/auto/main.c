@@ -16,7 +16,7 @@
 #include <unistd.h>
 #include <signal.h>
 #include <ps5/kernel.h>
-#include "../shared/lpz_notify.h"   /* (0043) notificacao com rc no log e pedido do kernel de reserva */
+#include "../shared/lpz_notify.h"
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 static void notify(const char *msg) {

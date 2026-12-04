@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <ps5/kernel.h>
+#include "../shared/lpz_notify.h"
 #include "state.h"
 #include "../shared/vi_guard.h"   /* (0038) convivencia com o VI-Patch (do Kuri - LPZ) */
 #include "../shared/ehcave.h"    /* (0038) o blob vive no fim do .eh_frame do jogo */
@@ -41,15 +42,12 @@ extern const unsigned int WEIGHTS_LEN;
 
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
-int sceNotificationSend(int userId, bool isLogged, const char *payload);
 #ifndef LPZ_VERSION
 #define LPZ_VERSION "v1.2.1"
 #endif
 static void notify(const char *msg) {
-  char buf[512];
   char mv[300]; if (!strncmp(msg, "LPZ Framegen", 12)) { snprintf(mv, sizeof mv, "LPZ Framegen " LPZ_VERSION "%s", msg + 12); msg = mv; }   /* versao em toda notificacao */
-  snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
-  sceNotificationSend(0xFE, true, buf);
+  lpz_notify(msg);
 }
 /* (correcao 0007) kernel panic ao fechar o jogo: toda copia de/para a memoria do jogo (laco, menu e pagina web) confere
  * antes se o processo esta saindo. Pelo sysctl (o layout do inicio do kinfo_proc e o mesmo em todo firmware), sem offsets
@@ -1218,8 +1216,8 @@ int main(void) {
     }
   } else if (ok && MODE == 2) {
 #ifdef AUTO
-    if (!g_vg_early) { char hm[160], ip[32]; g_web_pid = pid; web_open();
-      (void)ip; snprintf(hm, sizeof hm, "LPZ: 60 FPS ON. Menu: hold %s", COMBOS[g_set.c_menu].name);   /* (0042) */
+    g_web_pid = pid; web_open();
+    if (!g_vg_hold) { char hm[160]; snprintf(hm, sizeof hm, "LPZ: 60 FPS ON. Menu: hold %s", COMBOS[g_set.c_menu].name);   /* (0042) */
       notify(hm); }
 #else
     notify("LPZ: MihawkGen ON for 30 s");
@@ -1391,18 +1389,20 @@ int main(void) {
       if (s.stage == 5) trip_sample(&s);
       if (t % 30 == 0) trip_report(f, t, &s);
       { /* (0006) frequencia real da tela: a frame gen e feita para 60 Hz; em 120 Hz o ritmo quebra (issue #42) */
-        static uint64_t vb0; static int vt0 = -1, hz_logged, hz120_warned;
+        static uint64_t vb0; static int vt0 = -1, hz_logged, hz120_warned, hz_high; static double vs0;
+        struct timespec hts; clock_gettime(CLOCK_MONOTONIC, &hts); double vnow = hts.tv_sec + hts.tv_nsec / 1e9;
         if (s.vbl_count && (vt0 < 0 || t - vt0 >= 5)) {
-          if (vt0 >= 0 && s.vbl_count > vb0) {
-            double hz = (double)(s.vbl_count - vb0) / (t - vt0); g_diag.hz = (int)(hz + 0.5);   /* (0011) */
-            if (!hz_logged || (hz > 90) != (hz_logged > 90)) { fprintf(f, "t=%d tela: %.0f Hz\n", t, hz); hz_logged = (int)hz; }
-            if (hz > 90 && !hz120_warned) { hz120_warned = 1;
+          if (vt0 >= 0 && s.vbl_count > vb0 && vnow - vs0 >= 4.0) {
+            double hz = (double)(s.vbl_count - vb0) / (vnow - vs0); g_diag.hz = (int)(hz + 0.5);   /* (0011) */
+            hz_high = hz > 90 ? hz_high + 1 : 0;
+            if (!hz_logged || (hz > 90) != (hz_logged > 90)) { fprintf(f, "t=%d tela: %.0f Hz (%lu vblanks em %.1f s)\n", t, hz, (unsigned long)(s.vbl_count - vb0), vnow - vs0); hz_logged = (int)hz; }
+            if (hz_high >= 2 && !hz120_warned) { hz120_warned = 1;
               /* (0049) issue #75: o VI-Patch v1.9.1 vem com "120 Hz" ligado por padrao e poe a tela em 120 Hz mesmo com o
                * 120 Hz desligado nas configuracoes do PS5; o aviso antigo mandava mexer no PS5 e nao resolvia */
               if (vi_on("120 Hz")) { fprintf(f, "  (VI-Patch com 120 Hz ligado)\n"); notify("LPZ: VI-Patch's 120 Hz option is on. Turn it off in VI-Patch for smooth 60 FPS"); }
               else notify("LPZ: your PS5 outputs 120 Hz. Set video output to 60 Hz for smooth 60 FPS"); }
           }
-          vb0 = s.vbl_count; vt0 = t;
+          vb0 = s.vbl_count; vt0 = t; vs0 = vnow;
         } }
       if (t % 30 == 5 && s.pipe_kind >= 1 && g_lp->scr_wave) {    /* registrador de scratch do jogo (guardado pela lista) */
         uint32_t tr = 0xdeadbeef; kernel_proc_copyout(pid, s.va + g_lp->off_mark + 0x100, &tr, 4);

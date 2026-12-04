@@ -117,7 +117,7 @@ Fixes for what you reported on v1.2. Just replace the elf: LPZ cleans up old set
 
 | | |
 | --- | --- |
-| Console | Base PS5 (Fat or Slim), jailbroken. Developed on firmware 13.60; testers report it running on 4.03, 7.61, 11.60 and 13.40 too. **PS5 Pro is not supported.** |
+| Console | Base PS5 (Fat or Slim), jailbroken. Developed on firmware 13.60; testers report it running on 4.03, 7.61, 10.20, 11.60 and 13.40 too. **PS5 Pro is not supported.** |
 | Homebrew | **kstuff** (kernel patches), **elfldr** listening on port **9021**, and **PS5 Payload Manager** to load payloads automatically. |
 | Game | **PPSA38500**, version **01.002.001** (tested). Testers report 01.002.002 working too. Other regions or versions are untested. |
 | Display | A 60 Hz TV or monitor. HDR on or off. SDR has more presets (see [HDR](#hdr)). |

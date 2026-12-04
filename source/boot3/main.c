@@ -20,6 +20,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <ps5/kernel.h>
+#include "../shared/lpz_notify.h"   /* (0043) notificacao com rc no log e pedido do kernel de reserva */
 #ifdef FOUR_BUF
 #include "cave4.h"   /* versao Private: 3o e 4o buffer (quadro extra quando o jogo atrasa) */
 #else
@@ -30,13 +31,10 @@ static uint64_t g_cave_va;
 #endif
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
-int sceNotificationSend(int userId, bool isLogged, const char *payload);
 /* (0042) aviso de falha com motivo: marca para o launcher nao repetir um aviso generico */
 static void notify_fail(const char *msg);
 static void notify(const char *msg) {
-  char buf[512];
-  snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
-  sceNotificationSend(0xFE, true, buf);
+  lpz_notify(msg);
 }
 #define BASE            0x400000UL
 #define HEAP_IMM        (BASE + 0x3e0fb70)   /* b8 50350000 (Pro) bb 802d0000 (base) */

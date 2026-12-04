@@ -17,6 +17,7 @@
 #include <unistd.h>
 #include <time.h>
 #include <ps5/kernel.h>
+#include "../shared/lpz_notify.h"   /* (0043) notificacao com rc no log e pedido do kernel de reserva */
 #include "state.h"
 #include "../shared/vi_guard.h"   /* (0038) convivencia com o VI-Patch (do Kuri - LPZ) */
 #include "../shared/ehcave.h"    /* (0038) o blob vive no fim do .eh_frame do jogo */
@@ -41,15 +42,12 @@ extern const unsigned int WEIGHTS_LEN;
 
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
-int sceNotificationSend(int userId, bool isLogged, const char *payload);
 #ifndef LPZ_VERSION
 #define LPZ_VERSION "v1.2.1"
 #endif
 static void notify(const char *msg) {
-  char buf[512];
   char mv[300]; if (!strncmp(msg, "LPZ Framegen", 12)) { snprintf(mv, sizeof mv, "LPZ Framegen " LPZ_VERSION "%s", msg + 12); msg = mv; }   /* versao em toda notificacao */
-  snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
-  sceNotificationSend(0xFE, true, buf);
+  lpz_notify(msg);
 }
 /* (correcao 0007) kernel panic ao fechar o jogo: toda copia de/para a memoria do jogo (laco, menu e pagina web) confere
  * antes se o processo esta saindo. Pelo sysctl (o layout do inicio do kinfo_proc e o mesmo em todo firmware), sem offsets
@@ -1218,8 +1216,10 @@ int main(void) {
     }
   } else if (ok && MODE == 2) {
 #ifdef AUTO
-    if (!g_vg_early) { char hm[160], ip[32]; g_web_pid = pid; web_open();
-      (void)ip; snprintf(hm, sizeof hm, "LPZ: 60 FPS ON. Menu: hold %s", COMBOS[g_set.c_menu].name);   /* (0042) */
+    /* (0043) so avisa aqui se a geracao ja esta ligada: segurada esperando os vetores (g_vg_hold, que cobre o g_vg_early),
+     * o aviso sai quando eles ficam prontos. Antes o "60 FPS ON" saia duas vezes */
+    g_web_pid = pid; web_open();
+    if (!g_vg_hold) { char hm[160]; snprintf(hm, sizeof hm, "LPZ: 60 FPS ON. Menu: hold %s", COMBOS[g_set.c_menu].name);   /* (0042) */
       notify(hm); }
 #else
     notify("LPZ: MihawkGen ON for 30 s");

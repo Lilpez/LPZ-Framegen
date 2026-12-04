@@ -131,5 +131,10 @@ static void web_serve(int s) {
 static void web_poll(int ms) {
   if (g_web < 0) return;
   fd_set r; FD_ZERO(&r); FD_SET(g_web, &r); struct timeval tv = {ms / 1000, (ms % 1000) * 1000};
-  if (select(g_web + 1, &r, NULL, NULL, &tv) > 0) { int c = accept(g_web, NULL, NULL); if (c >= 0) web_serve(c); }
+  int n = select(g_web + 1, &r, NULL, NULL, &tv);
+  if (n > 0) { int c = accept(g_web, NULL, NULL); if (c >= 0) { web_serve(c); return; } }
+  /* (0043) depois do modo de repouso a porta fica "pronta" para sempre e o accept falha: o select nao esperava mais e o
+   * laco de quem chama girava sem parar (no log: t de 14 para 14143 no repouso, e ~7 ciclos por segundo depois). Fecha
+   * a porta (quem chama abre de novo) e espera o tempo pedido */
+  if (n != 0) { web_close(); usleep(ms * 1000); }
 }

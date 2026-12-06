@@ -1,0 +1,68 @@
+#version 450
+// LPZ Framegen bench - synthetic test scene with exact motion vectors and depth (no console capture needed).
+// A camera pans over a textured far background; a textured box (a "car") moves at its own speed in front of it;
+// a thin pole stands between them (thin occluder); a static HUD panel sits on top. Reverse Z like the game:
+// larger depth = closer. Pass 0 writes the 4K colour (with HUD) and the HUD layer at time t.
+// Pass 1 writes render-resolution motion vectors (current -> previous, render pixels) and depth at time t, for a
+// previous frame at time t - dt.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(push_constant) uniform P { int which; float t, dt, cam_v, box_v; int RW, RH; float rot; } pc;
+layout(binding = 0, rgba8) uniform writeonly image2D col;     // 4K colour (pass 0) / unused (pass 1)
+layout(binding = 1, rgba8) uniform writeonly image2D hud;     // 4K HUD layer (pass 0)
+layout(binding = 2, rg32f) uniform writeonly image2D mv;      // render-res motion vectors (pass 1)
+layout(binding = 3, r32f) uniform writeonly image2D dp;       // render-res depth (pass 1)
+const vec2 OS = vec2(3840.0, 2160.0);
+const vec2 BOX0 = vec2(1200.0, 900.0), BOXS = vec2(900.0, 520.0);   // box at t = 0 (screen, output px) and size
+const float POLE_X = 2500.0, POLE_W = 18.0;                          // pole in world space (moves with the background)
+mat2 rot2(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }   // column-major: rotates by a
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+vec3 bg_tex(vec2 w) {   // detailed far texture: bricks + fine stripes + noise
+	vec2 b = w / vec2(96.0, 40.0); b.x += 0.5 * floor(mod(b.y, 2.0));
+	vec2 f = fract(b); float mortar = step(f.x, 0.06) + step(f.y, 0.1);
+	vec3 brick = mix(vec3(0.55, 0.25, 0.18), vec3(0.75, 0.42, 0.3), hash(floor(b)));
+	brick *= 0.85 + 0.15 * sin(w.x * 0.9);
+	return mix(brick, vec3(0.8), clamp(mortar, 0.0, 1.0)) * (0.9 + 0.1 * hash(floor(w)));
+}
+vec3 box_tex(vec2 u) {   // car-like panel: stripes, windows, edge highlights
+	vec3 c = vec3(0.1, 0.35, 0.8) + 0.1 * sin(u.x * 0.05);
+	if (u.y > 0.2 * BOXS.y && u.y < 0.45 * BOXS.y && mod(u.x, 220.0) > 30.0) c = vec3(0.05, 0.08, 0.1);
+	if (abs(u.y - 0.7 * BOXS.y) < 6.0) c = vec3(0.95, 0.9, 0.3);
+	return c;
+}
+bool in_hud(vec2 o) { return o.x > 80.0 && o.x < 640.0 && o.y > 80.0 && o.y < 260.0; }
+vec4 hud_col(vec2 o) { float on = step(0.5, fract(o.x / 23.0)) * step(0.4, fract(o.y / 31.0)); return vec4(vec3(0.9 * on + 0.05), 1.0); }
+// what is seen at screen point o (output px) at time t: colour, depth, and the screen position of the same surface point
+// at time t - dt (for the motion vector)
+void shade(vec2 o, float t, float dt, out vec3 c, out float d, out vec2 prev) {
+	float cam = pc.cam_v * t;
+	vec2 bpos = BOX0 + vec2((pc.box_v - pc.cam_v) * t, 40.0 * sin(t * 0.3));      // box on screen
+	vec2 u = o - bpos;
+	if (all(greaterThanEqual(u, vec2(0.0))) && all(lessThan(u, BOXS))) {
+		c = box_tex(u); d = 0.6;
+		vec2 bprev = BOX0 + vec2((pc.box_v - pc.cam_v) * (t - dt), 40.0 * sin((t - dt) * 0.3));
+		prev = bprev + u; return;
+	}
+	// background and pole: world point W seen at o. Camera pans (cam) and rolls slowly (rot): screen = R(a) (W - Ccam) + C
+	const vec2 C = vec2(1920.0, 1080.0);
+	vec2 W = rot2(-pc.rot * t) * (o - C) + C + vec2(cam, 0.0);
+	vec2 Wp = W - C - vec2(pc.cam_v * (t - dt), 0.0);
+	prev = rot2(pc.rot * (t - dt)) * Wp + C;
+	if (abs(W.x - POLE_X) < POLE_W && W.y > 300.0) { c = vec3(0.15); d = 0.3; return; }   // thin pole, between box and wall
+	c = bg_tex(W); d = 0.05;
+}
+void main() {
+	ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+	if (pc.which == 0) {
+		if (p.x >= 3840 || p.y >= 2160) return;
+		vec2 o = vec2(p) + 0.5; vec3 c; float d; vec2 pr; shade(o, pc.t, pc.dt, c, d, pr);
+		vec4 h = in_hud(o) ? hud_col(o) : vec4(0.0);
+		imageStore(col, p, vec4(mix(c, h.rgb, h.a), 1.0));
+		imageStore(hud, p, h);
+	} else {
+		if (p.x >= pc.RW || p.y >= pc.RH) return;
+		vec2 s = OS / vec2(pc.RW, pc.RH);
+		vec2 o = (vec2(p) + 0.5) * s; vec3 c; float d; vec2 pr; shade(o, pc.t, pc.dt, c, d, pr);
+		imageStore(mv, p, vec4((pr - o) / s, 0.0, 0.0));
+		imageStore(dp, p, vec4(d));
+	}
+}

@@ -143,12 +143,13 @@ mov dword ptr [rcx + 0x28], 2
 1:
 ret
 """
-llvm = r'C:/Program Files/LLVM/bin/'
+CLANG = os.environ.get('CLANG', 'clang')          # LLVM tools (on PATH, or named by CLANG / OBJCOPY)
+OBJCOPY = os.environ.get('OBJCOPY', 'llvm-objcopy')
 tmp = tempfile.mkdtemp()
 s, o, b = (os.path.join(tmp, x) for x in ('c.s', 'c.o', 'c.bin'))
 open(s, 'w').write(src)
-subprocess.check_call([llvm + 'clang.exe', '-target', 'x86_64-unknown-none', '-c', s, '-o', o])
-subprocess.check_call([llvm + 'llvm-objcopy.exe', '-O', 'binary', '--only-section=.text', o, b])
+subprocess.check_call([CLANG, '-target', 'x86_64-unknown-none', '-c', s, '-o', o])
+subprocess.check_call([OBJCOPY, '-O', 'binary', '--only-section=.text', o, b])
 code = open(b, 'rb').read()
 # (0037) sem o jmp REG2 no fim: a rotina chama o registro e volta (ret) para devolver a entrada da 2a saida
 assert len(code) <= 0x200, len(code)   # (0038) EH_CAVE3_MAX: o blob do mihawk comeca em +0x200

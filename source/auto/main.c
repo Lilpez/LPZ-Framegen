@@ -16,6 +16,9 @@
 #include <unistd.h>
 #include <signal.h>
 #include <ps5/kernel.h>
+#include "../shared/shell_flags.h"
+#include "../shared/texture_cache.h"
+static struct lpz_shell_flags shell;
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
@@ -146,9 +149,68 @@ static int another_launcher(void) {
   if (op > 0 && op != getpid() && ob && ob == boot_time() && now - ot >= 0 && now - ot < 15) return 1;
   heartbeat(); return 0;
 }
+static struct lpz_shell_state await_working(void) {
+  for (;;) {
+    struct lpz_shell_state state = lpz_shell_read(&shell);
+    if (lpz_shell_working(state)) return state;
+    web_close();
+    usleep(250000);
+  }
+}
+static int game_runnable(pid_t pid) {
+  union { struct kinfo_proc info; char raw[4096]; } proc;
+  size_t len = sizeof proc;
+  int mib[] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, pid};
+  return !sysctl(mib, 4, &proc, &len, NULL, 0) && len > offsetof(struct kinfo_proc, ki_stat) &&
+         proc.info.ki_stat != 4 && proc.info.ki_stat != SZOMB &&
+         !(proc.info.ki_flag & (P_WEXIT | 0xe0000));
+}
+static void watch_game(pid_t pid, int compatible, int cycle) {
+  app_info_t app = {0};
+  if (compatible && sceKernelGetAppInfo(pid, &app)) compatible = 0;
+  uint64_t focused_since = 0, last_launch = 0;
+  int launched = 0;
+  for (;;) {
+    struct lpz_shell_state state = lpz_shell_read(&shell);
+    if (!lpz_shell_working(state)) {
+      web_close();
+      focused_since = 0;
+      usleep(250000);
+      continue;
+    }
+    heartbeat();
+    if (find_game() != pid) break;
+    uint64_t now = lpz_monotonic_ms();
+    if (!lpz_shell_focused(state, app.app_id)) {
+      focused_since = 0;
+    } else if (!focused_since) focused_since = now;
+    if (compatible && focused_since && now - focused_since >= 500 &&
+        (!last_launch || now - last_launch >= 5000) &&
+        (!launched || lpz_reattach_ready(pid)) &&
+        game_runnable(pid) && lpz_shell_working(lpz_shell_read(&shell))) {
+      uint8_t hook[sizeof lpz_flip_original];
+      if (!kernel_proc_copyout(pid, LPZ_FLIP_HOOK, hook, sizeof hook) &&
+          !memcmp(hook, lpz_flip_original, sizeof hook)) {
+        g_web_want = 0;
+        web_close();
+        last_launch = now;
+        int rc = launch(elf_mihawk, elf_mihawk_end);
+        char line[160];
+        snprintf(line, sizeof line, launched ? "ciclo %d: foco voltou, relancando mihawk rc=%d"
+                                             : "ciclo %d: frame gen disparada rc=%d", cycle, rc);
+        logf2(line);
+        if (!rc) launched = 1;
+      }
+    }
+    usleep(100000);
+  }
+  unlink(LPZ_REATTACH);
+  unlink(LPZ_TEXTURE_CACHE);
+  unlink(LPZ_TEXTURE_CACHE_TMP);
+}
 static void idle(int secs) {   /* espera atendendo a pagina */
   time_t end = time(NULL) + secs;
-  for (;;) { time_t now = time(NULL); heartbeat(); if (now >= end) return;
+  for (;;) { await_working(); time_t now = time(NULL); heartbeat(); if (now >= end) return;
     if (g_web_want && g_web < 0) web_open();
     if (g_web >= 0) web_poll(1000); else sleep(1); }
 }
@@ -169,6 +231,17 @@ int main(void) {
     setvbuf(g_log, NULL, _IONBF, 0);
     fprintf(g_log, "===== LPZ Framegen " LPZ_VERSION " | fw %x.%02x | ID %s | launcher, boot3 e frame gen neste arquivo =====\n",
             (fw >> 24) & 0xff, (fw >> 16) & 0xff, id); }
+  lpz_shell_open(&shell, g_log, 0);
+  if (shell.opened != (1u << LPZ_FLAG_COUNT) - 1) {
+    logf2("[rest] required shell flags unavailable");
+    lpz_shell_close(&shell);
+    if (g_log) fclose(g_log);
+    return 1;
+  }
+  await_working();
+  unlink(LPZ_REATTACH);
+  unlink(LPZ_TEXTURE_CACHE);
+  unlink(LPZ_TEXTURE_CACHE_TMP);
   logf2("lpz framegen auto: residente");
   logf2("passo 1: limpeza de atualizacao");
   upgrade_clean();
@@ -190,6 +263,7 @@ int main(void) {
   logf2("passo 7: entrando no ciclo do jogo");
   remove("/data/lpz/boot3_quieto");   /* (0035) a 1a espera avisa ("ready"); as seguintes nao */
   for (int ciclo = 1; ; ciclo++) {
+    await_working();
     char line[200];
     /* (0036) o log nao cresce para sempre: passou de 2 MB, vira LPZ_LOG_prev.txt (nada mais esta escrevendo agora) */
     if (g_log && ftell(g_log) > 2 * 1024 * 1024) { fclose(g_log); remove("/data/lpz/LPZ_LOG_prev.txt");
@@ -249,16 +323,13 @@ int main(void) {
       if (!boot3_warned()) notify("LPZ: 60 FPS couldn't start. The game runs at 30 FPS - restart the game to try again");
     } else if (ok) {
       idle(8);                                     /* deixa a abertura assentar */
-      if (find_game() == pid) {
-        g_web_want = 0; web_close();               /* a pagina passa para o injetor (muda na hora) */
-        r = launch(elf_mihawk, elf_mihawk_end);
-        snprintf(line, sizeof line, "ciclo %d: frame gen disparada rc=%d", ciclo, r); logf2(line);
-      }
+      g_web_want = 0;
+      web_close();
     } else {
       if (find_game() == pid && !game_leaving(pid) && !boot3_warned()) notify("LPZ: 60 FPS couldn't start. The game runs at 30 FPS - restart the game to try again");
     }
     /* 3. espera o jogo fechar */
-    while (find_game() == pid) idle(2);
+    watch_game(pid, ok && !hdr, ciclo);
     snprintf(line, sizeof line, "ciclo %d: jogo fechou", ciclo); logf2(line);
     g_web_want = 1;
     idle(2);

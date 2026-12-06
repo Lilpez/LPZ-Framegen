@@ -80,6 +80,9 @@ struct mh_state {
   uint64_t disp_buf0, disp_buf1;
   uint32_t disp_reset, disp_fmt, disp_trip, disp_pad;
   uint8_t ui[MH_UI_BYTES];               /* copiado para va + MH_OFF_UI a cada quadro */
+  /* Host-side ownership metadata. Append to preserve the in-game blob ABI. */
+  uint64_t pad_chain_head;
+  uint32_t pad_linked;
 };
 #define MH_STG_SIZE 0x100000ULL
 #define MH_DBL_SLOT 0x10000ULL

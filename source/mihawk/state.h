@@ -1,9 +1,11 @@
 /* Menoli mihawk - MihawkGen rodando dentro do jogo. Estado compartilhado blob <-> injetor. */
 #pragma once
 #include <stdint.h>
-#define MH_STATE_ADDR 0xEBC7000ULL
-#define MH_BLOB_ADDR  0x936A600ULL   /* (v1.2.1) era 0x9369800: o VI Patch poe codigo em 0x936A400..0x936A5FA (PR #12/#25). Vai ate a rotina do 3o buffer (0x936BC00) */
-#define MH_BLOB_MAX   0x1600ULL
+/* (0038) estado movido de RVA 0xE7C7000 (pagina de bss que o VI-Patch usa: "Unlock hidden settings", 120 Hz...) para RVA
+ * 0xDC86000 (livre; o FPS Unlocker do HSgod e o gk-lpz usam so a partir de 0xDC86F00). Ideia e mapa do Kuri - LPZ. */
+#define MH_STATE_ADDR (0x400000ULL + 0xDC86000ULL)
+/* (0038) o blob nao tem mais endereco fixo: vive no fim do .eh_frame do jogo (shared/ehcave.h); main.c define MH_BLOB_ADDR */
+#define MH_BLOB_MAX   0x1700ULL   /* = EH_BLOB_MAX (0039: ate o fim da area, o fg_base passou de 0x1600) */
 #define MH_MAGIC      0x38304C4F4E454D4DULL /* "MMENOL08" */
 #define MH_FMT_ADDR   (0x400000ULL + 0xE7BBA94)
 #define MH_OFF_STREAM 0x70000ULL            /* igual a MP_OFF_STREAM do pipe.h */
@@ -73,6 +75,10 @@ struct mh_state {
   uint64_t fn_vblank, vbl_count;         /* (0006) sceVideoOutGetVblankStatus: vblanks da tela (o injetor mede os Hz) */
   uint64_t fn_rate_game;                 /* (0009) sceVideoOutSetFlipRate original (o jogo chama pelo blob) */
   uint32_t game_rate_calls, game_rate_held; int32_t game_rate_last, rate_pad0009;   /* pedidos do jogo; segurados em 60 Hz; ultimo valor */
+  /* (0039) tela do jogo quando a frame gen ligou (ideia do gk-lzp-lsfg): se o jogo troca os buffers de tela, o formato
+   * (HDR/SDR) ou o aviso de reset, a rotina para de gerar (as listas apontariam para a memoria antiga) ate o jogo reabrir */
+  uint64_t disp_buf0, disp_buf1;
+  uint32_t disp_reset, disp_fmt, disp_trip, disp_pad;
   uint8_t ui[MH_UI_BYTES];               /* copiado para va + MH_OFF_UI a cada quadro */
 };
 #define MH_STG_SIZE 0x100000ULL

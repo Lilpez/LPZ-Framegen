@@ -41,7 +41,7 @@ static intptr_t sym(pid_t pid, const char *lib, const char *name) {
 #include <netinet/in.h>
 #include <arpa/inet.h>
 static FILE *g_log;
-static void logf2(const char *msg) { if (g_log) { fprintf(g_log, "%s\n", msg); fflush(g_log); } }
+static void logf2(const char *msg) { if (g_log) { fprintf(g_log, "[launcher] %s\n", msg); fflush(g_log); } }
 /* os dois payloads embutidos (caminhos passados pelo build: -DBOOT3_ELF / -DMIHAWK_ELF) */
 #define STR2(x) #x
 #define STR(x) STR2(x)
@@ -137,6 +137,8 @@ static void heartbeat(void) {   /* no maximo a cada 5 s: um arquivo de ~40 bytes
   static long last; long now = (long)time(NULL); if (last && now - last < 5) return; last = now;
   FILE *pf = fopen("/data/lpz/auto.pid", "w"); if (pf) { fprintf(pf, "%d %ld %ld\n", getpid(), boot_time(), now); fclose(pf); }
 }
+/* (0042) o boot3 ja avisou o motivo (outro mod, VI-Patch): o launcher nao repete um aviso generico */
+static int boot3_warned(void) { FILE *w = fopen("/data/lpz/boot3_avisou", "r"); if (!w) return 0; fclose(w); remove("/data/lpz/boot3_avisou"); return 1; }
 static int another_launcher(void) {
   FILE *pf = fopen("/data/lpz/auto.pid", "r"); int op = 0; long ob = 0, ot = 0;
   if (pf) { if (fscanf(pf, "%d %ld %ld", &op, &ob, &ot) != 3) op = 0; fclose(pf); }
@@ -153,32 +155,54 @@ static void idle(int secs) {   /* espera atendendo a pagina */
 int main(void) {
   mkdir("/data/lpz", 0777);
   /* (0002) antes de abrir o log: o auto.txt e do launcher que ja esta rodando */
-  if (another_launcher()) { notify("LPZ Framegen: already running - restart the console to load a different version"); return 1; }
-  remove("/data/lpz/auto_prev.txt"); rename("/data/lpz/auto.txt", "/data/lpz/auto_prev.txt");   /* (0010) guarda o anterior */
-  g_log = fopen("/data/lpz/auto.txt", "w");
+  if (another_launcher()) { notify("LPZ is already running. To load another version, restart the PS5"); return 1; }
+  /* (0036) um log so: launcher, boot3 e frame gen escrevem em /data/lpz/LPZ_LOG.txt (cada um abre em "a", sem buffer, uma
+   * linha por escrita). O da carga anterior vira LPZ_LOG_prev.txt (depois de um kernel panic o crash fica nele). Os arquivos
+   * antigos separados saem, para ninguem mandar um log velho. */
+  remove("/data/lpz/LPZ_LOG_prev.txt"); rename("/data/lpz/LPZ_LOG.txt", "/data/lpz/LPZ_LOG_prev.txt");
+  { static const char *const old[] = {"/data/lpz/auto.txt", "/data/lpz/auto_prev.txt", "/data/lpz/boot3.txt",
+                                      "/data/lpz/mihawk.txt", "/data/lpz/mihawk_prev.txt"};
+    for (size_t i = 0; i < sizeof old / sizeof *old; i++) remove(old[i]); }
+  g_log = fopen("/data/lpz/LPZ_LOG.txt", "a");   /* (0040) "a": o boot3 e a frame gen escrevem no mesmo arquivo; com "w" o launcher gravava por cima deles */
+  if (g_log) { uint32_t fw = kernel_get_fw_version(); char id[16] = "-";
+    FILE *fi = fopen("/data/lpz/id.txt", "r"); if (fi) { if (fgets(id, sizeof id, fi)) id[strcspn(id, "\r\n")] = 0; fclose(fi); }
+    setvbuf(g_log, NULL, _IONBF, 0);
+    fprintf(g_log, "===== LPZ Framegen " LPZ_VERSION " | fw %x.%02x | ID %s | launcher, boot3 e frame gen neste arquivo =====\n",
+            (fw >> 24) & 0xff, (fw >> 16) & 0xff, id); }
   logf2("lpz framegen auto: residente");
   logf2("passo 1: limpeza de atualizacao");
   upgrade_clean();
   logf2("passo 2: procurando outro unlocker");
   /* o que a frame gen precisa do jogo FPS Unlocker agora vem no proprio LPZ (boot3). Se ele estiver rodando junto,
    * ele pode destravar o FPS (o padrao dele e fps=60) e brigar com as mesmas correcoes: avisa. */
-  if (unlocker_running()) { logf2("aviso: FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ Framegen: the FPS Unlocker is not needed - remove it from autoload"); }
+  if (unlocker_running()) { logf2("aviso: FPS Unlocker rodando junto (nao e preciso)"); notify("LPZ: the FPS Unlocker is not needed - remove it from autoload"); }
   logf2("passo 3: abrindo a pagina (porta 7979)");
   { int wo = web_open(); char l3[64]; snprintf(l3, sizeof l3, "passo 3: pagina rc=%d", wo); logf2(l3); }
   logf2("passo 4: buscando o IP");
   { char ip[32] = "", m[160]; for (int i = 0; i < 10 && !web_ip(ip, sizeof ip); i++) { heartbeat(); sleep(1); }   /* (a rede pode demorar no boot) */
     { char l5[80]; snprintf(l5, sizeof l5, "passo 5: IP=%s, mandando a notificacao", ip[0] ? ip : "(nenhum)"); logf2(l5); }
-    if (ip[0]) snprintf(m, sizeof m, "LPZ Framegen: active. Settings: http://%s:%d", ip, WEB_PORT); else snprintf(m, sizeof m, "LPZ Framegen: automatic frame generation active");
+    if (ip[0]) snprintf(m, sizeof m, "LPZ " LPZ_VERSION " ready - open the game (settings: http://%s:%d)", ip, WEB_PORT); else snprintf(m, sizeof m, "LPZ " LPZ_VERSION " ready - open the game");   /* (0042) */
     notify(m); }
 #ifdef LPZ_UPDATE_CHECK
   logf2("passo 6: consulta de versao");
   update_check_start();
 #endif
   logf2("passo 7: entrando no ciclo do jogo");
+  remove("/data/lpz/boot3_quieto");   /* (0035) a 1a espera avisa ("ready"); as seguintes nao */
   for (int ciclo = 1; ; ciclo++) {
-    char line[160];
+    char line[200];
+    /* (0036) o log nao cresce para sempre: passou de 2 MB, vira LPZ_LOG_prev.txt (nada mais esta escrevendo agora) */
+    if (g_log && ftell(g_log) > 2 * 1024 * 1024) { fclose(g_log); remove("/data/lpz/LPZ_LOG_prev.txt");
+      rename("/data/lpz/LPZ_LOG.txt", "/data/lpz/LPZ_LOG_prev.txt"); g_log = fopen("/data/lpz/LPZ_LOG.txt", "a");   /* (0040) "a": o boot3 e a frame gen escrevem no mesmo arquivo; com "w" o launcher gravava por cima deles */
+      if (g_log) setvbuf(g_log, NULL, _IONBF, 0); logf2("log anterior passou de 2 MB: agora em LPZ_LOG_prev.txt"); }
     /* 1. sem jogo: dispara o boot3 (ele espera o jogo para sempre) */
     while (find_game() > 0) idle(2);              /* (se ligou com o jogo aberto, espera ele fechar) */
+    if (ciclo > 1) {   /* (0035) o jogo acabou de fechar: o sistema ainda esta desmontando ele. Nada de payload novo nem
+                        * notificacao nesse meio: so depois de 10 s seguidos sem o jogo o boot3 volta a esperar, calado */
+      for (int quiet = 0; quiet < 10; ) { quiet = find_game() > 0 ? 0 : quiet + 1; idle(1); }
+    }
+    { FILE *q = fopen("/data/lpz/boot3_quieto", "w"); if (q) fclose(q); }   /* (0042) boot3 sempre calado no "pronto": o aviso e o do launcher */
+    remove("/data/lpz/boot3_avisou");                                       /* (0042) marca de falha ja avisada: vale so para este ciclo */
     int r = launch(elf_boot3, elf_boot3_end);
     snprintf(line, sizeof line, "ciclo %d: boot3 disparado rc=%d", ciclo, r); logf2(line);
     if (r) { idle(10); continue; }
@@ -188,22 +212,41 @@ int main(void) {
      * dispara de novo, logo depois de ele sair (601 s), ate o jogo abrir */
     { time_t t0 = time(NULL);
       for (;;) { pid = find_game(); if (pid > 0) break; idle(1);
-        if (time(NULL) - t0 >= 601) { r = launch(elf_boot3, elf_boot3_end); t0 = time(NULL);
+        if (time(NULL) - t0 >= 601) { FILE *q = fopen("/data/lpz/boot3_quieto", "w"); if (q) fclose(q);   /* (0035) sem notificacao */
+          r = launch(elf_boot3, elf_boot3_end); t0 = time(NULL);
           snprintf(line, sizeof line, "ciclo %d: 10 min sem o jogo, boot3 disparado de novo rc=%d", ciclo, r); logf2(line); } } }
     int ok = 0;
     /* rede de seguranca: o boot3 congela o jogo (SIGSTOP) para aplicar as correcoes; se ele cair no meio, o jogo
      * ficaria parado para sempre. Nos primeiros 30 s, manda SIGCONT a cada segundo (sem efeito se ja esta rodando). */
-    int hdr = 0;
-    for (int t = 0; t < 600 && find_game() == pid && !game_leaving(pid); t++) {   /* (0008) */
+    int hdr = 0, waited = 0;
+    for (int t = 0; t < 600 && find_game() == pid && !game_leaving(pid); t++, waited = t) {   /* (0008) */
       if (t >= 3 && t < 30) kill(pid, SIGCONT);
       uint32_t st = third_buffer_state(pid);
       if (st == 2) { ok = 1; break; }
       if (st == 3) { hdr = 1; break; }
       idle(1);
     }
-    snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d hdr=%d", ciclo, pid, ok, hdr); logf2(line);
+    { uint8_t fm = 0; if (find_game() == pid) kernel_proc_copyout(pid, BASE + 0xE7BBA94, &fm, 1);   /* (0042) o formato real da tela */
+      snprintf(line, sizeof line, "ciclo %d: jogo pid=%d 3o buffer=%d tela=%s", ciclo, pid, ok, fm == 24 ? "HDR" : fm == 28 ? "SDR" : "?"); logf2(line); }
+    if (ok) { uint32_t ax[2] = {0}; kernel_proc_copyout(pid, BASE + 0xE7C6F80 + 0x28, ax, sizeof ax);   /* (0037) */
+      snprintf(line, sizeof line, "ciclo %d: 2a saida de video do jogo=%s, entrada dela %s", ciclo, ax[1] ? "LIGADA" : "desligada",
+               ax[0] == 2 ? "devolvida" : ax[0] == 1 ? "NAO devolvida" : "(rotina antiga)"); logf2(line); }
+    if (!ok) {   /* (0036) o motivo por extenso, com o registro da rotina do 3o buffer */
+      uint32_t g[10] = {0}; if (find_game() == pid) kernel_proc_copyout(pid, BASE + 0xE7C6F80, g, sizeof g);
+      snprintf(line, sizeof line, "ciclo %d: registro do 3o buffer: estado=%u indice=%u rc_alloc=%d rc_map=%d count=%u opcoes=%u (esperou %d s)",
+               ciclo, g[0], g[1], (int)g[6], (int)g[7], g[8], g[9], waited); logf2(line);
+      { uint32_t ax[2] = {0}; if (find_game() == pid) kernel_proc_copyout(pid, BASE + 0xE7C6F80 + 0x28, ax, sizeof ax);   /* (0037) */
+        snprintf(line, sizeof line, "ciclo %d: 2a saida de video=%u entrada=%u", ciclo, ax[1], ax[0]); logf2(line); }
+      const char *why = hdr ? "jogo em HDR e a rotina sem o modo HDR (boot3 antigo?)"
+                      : find_game() != pid || game_leaving(pid) ? "o jogo fechou antes de registrar os buffers de tela"
+                      : g[0] == 0 ? "a rotina do 3o buffer nao rodou (o boot3 nao pegou a abertura: veja as linhas do boot3 acima)"
+                      : g[0] == 1 ? "a rotina rodou mas o buffer nao foi criado (veja rc_alloc/rc_map)"
+                      : g[0] > 3 ? "outra ferramenta escreveu na memoria do LPZ (mod menu ou patch)"
+                      : "10 min sem o 3o buffer";
+      snprintf(line, sizeof line, "ciclo %d: frame gen NAO iniciada: %s", ciclo, why); logf2(line);
+    }
     if (hdr) {
-      notify("LPZ Framegen: off because HDR is on and HDR mode is Off. Turn HDR off in the PS5 settings, or set hdr_mode=1 in /data/lpz/config.txt");
+      if (!boot3_warned()) notify("LPZ: 60 FPS couldn't start. The game runs at 30 FPS - restart the game to try again");
     } else if (ok) {
       idle(8);                                     /* deixa a abertura assentar */
       if (find_game() == pid) {
@@ -212,7 +255,7 @@ int main(void) {
         snprintf(line, sizeof line, "ciclo %d: frame gen disparada rc=%d", ciclo, r); logf2(line);
       }
     } else {
-      notify("LPZ Framegen: third buffer missing, frame generation not started");
+      if (find_game() == pid && !game_leaving(pid) && !boot3_warned()) notify("LPZ: 60 FPS couldn't start. The game runs at 30 FPS - restart the game to try again");
     }
     /* 3. espera o jogo fechar */
     while (find_game() == pid) idle(2);

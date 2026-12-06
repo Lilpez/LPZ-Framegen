@@ -64,13 +64,15 @@ fi
 # 3. menu font and the in-game blob (flip hook)
 cd "$ROOT/source/mihawk"
 "$PY" -I -B -c "b=open('../menu/font.bin','rb').read();open('font_bin.h','w',newline='').write('#define FONT_LEN %d\nstatic const unsigned char FONT[%d] = {%s};\n'%(len(b),len(b),','.join(str(x) for x in b)))"
-clang -target x86_64-unknown-none -ffreestanding -fno-pic -fno-pie -mno-red-zone -fno-stack-protector -fno-builtin \
+# (v1.3.2) the blob has no fixed address any more: it lives in the game's .eh_frame cave (shared/ehcave.h), so it is
+# position-independent and linked at 0, and its offsets are absolute
+clang -target x86_64-unknown-none -ffreestanding -fPIE -mno-red-zone -fno-stack-protector -fno-builtin \
       -mgeneral-regs-only -fno-jump-tables -O2 -Wall -c blob.c -o "$OUT/blob.o"
 ld.lld -m elf_x86_64 -T blob.ld -o "$OUT/blob.elf" "$OUT/blob.o" 2>/dev/null   # -m: MSYS2's lld defaults to MinGW
 llvm-objcopy -O binary "$OUT/blob.elf" "$OUT/blob.bin"
-BLOB_ADDR=$(awk '$2=="MH_BLOB_ADDR"{sub("ULL","",$3);print $3}' state.h); BLOB_MAX=$(awk '$2=="MH_BLOB_MAX"{sub("ULL","",$3);print $3}' state.h)
-grep -qi "\. = $BLOB_ADDR;" blob.ld || { echo "blob.ld does not link at MH_BLOB_ADDR ($BLOB_ADDR)"; exit 1; }
-llvm-nm "$OUT/blob.elf" | awk -v a="$BLOB_ADDR" '$3=="mh_pad"{print "#define BLOB_PAD_OFF (0x" $1 " - " tolower(a) ")"} $3=="mh_rate"{print "#define BLOB_RATE_OFF (0x" $1 " - " tolower(a) ")"}' > blob_off.h
+BLOB_MAX=$(awk '$2=="MH_BLOB_MAX"{sub("ULL","",$3);print $3}' state.h)
+grep -q "\. = 0;" blob.ld || { echo "blob.ld must link at 0 (the blob is placed at run time)"; exit 1; }
+llvm-nm "$OUT/blob.elf" | awk '$3=="mh_pad"{print "#define BLOB_PAD_OFF (0x" $1 ")"} $3=="mh_rate"{print "#define BLOB_RATE_OFF (0x" $1 ")"}' > blob_off.h
 grep -q BLOB_PAD_OFF blob_off.h && grep -q BLOB_RATE_OFF blob_off.h
 "$PY" -I -B -c "import sys;b=open(sys.argv[1],'rb').read();assert len(b)<=int(sys.argv[2],16),(len(b),sys.argv[2]);open('blob_bin.h','w',newline='\n').write('static const unsigned char BLOB[%d] = {%s};\n'%(len(b),','.join(str(x) for x in b)))" "$OUT/blob.bin" "$BLOB_MAX"
 

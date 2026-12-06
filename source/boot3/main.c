@@ -4,7 +4,7 @@
  *
  * Fluxo: rodar com o jogo FECHADO -> espera o jogo abrir (ate 10 min) -> congela o processo
  * (SIGSTOP) -> confere os bytes originais e que o heap ainda nao foi criado -> troca
- * 0x2d80 paginas (728 MB) por HEAP_PAGES -> descongela. Log em /data/lpz/boot3.txt
+ * 0x2d80 paginas (728 MB) por HEAP_PAGES -> descongela. Log em /data/lpz/LPZ_LOG.txt (0036: um log so)
  * Baseado nos enderecos publicados pelo an FPS unlocker for PS5 (base_highres). */
 #include <sys/types.h>
 #include <sys/sysctl.h>
@@ -24,10 +24,15 @@
 #include "cave4.h"   /* versao Private: 3o e 4o buffer (quadro extra quando o jogo atrasa) */
 #else
 #include "cave.h"
+#include "../shared/vi_guard.h"   /* (0038) convivencia com o VI-Patch (do Kuri - LPZ): o VI-Patch tem prioridade */
+#include "../shared/ehcave.h"    /* (0038) a rotina do 3o buffer vive no fim do .eh_frame do jogo (do Kuri - LPZ) */
+static uint64_t g_cave_va;
 #endif
 typedef struct { uint32_t app_id; uint64_t u1; uint32_t app_type; char title_id[10]; char u2[0x3c]; } app_info_t;
 int sceKernelGetAppInfo(pid_t pid, app_info_t *info);
 int sceNotificationSend(int userId, bool isLogged, const char *payload);
+/* (0042) aviso de falha com motivo: marca para o launcher nao repetir um aviso generico */
+static void notify_fail(const char *msg);
 static void notify(const char *msg) {
   char buf[512];
   snprintf(buf, sizeof buf, "{\"rawData\":{\"viewTemplateType\":\"InteractiveToastTemplateB\",\"channelType\":\"Downloads\",\"useCaseId\":\"IDC\",\"toastOverwriteType\":\"No\",\"isImmediate\":true,\"priority\":100,\"viewData\":{\"message\":{\"body\":\"%s\"}},\"platformViews\":{}},\"createdDateTime\":\"2026-01-01T00:00:00.000Z\",\"expirationDuration\":0,\"queueType\":\"NotificationQueue\",\"viewTemplateType\":\"InteractiveToastTemplateB\",\"localNotificationId\":\"lpzfg\"}", msg);
@@ -70,11 +75,6 @@ static int read_weather_fix(void) {   /* (0004, danidomi) "weather_fix=0" no con
 static int read_no_vignette(void) {
   int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");
   if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "no_vignette=", 12)) v = atoi(l + 12); fclose(c); }
-  return v != 0;
-}
-static int read_hdr_opt(void) {   /* com o HDR do PS5 ligado, roda no modo HDR experimental; "hdr_mode=0" no config faz o LPZ ficar de fora */
-  int v = 1; FILE *c = fopen("/data/lpz/config.txt", "r");
-  if (c) { char l[128]; while (fgets(l, sizeof l, c)) if (!strncmp(l, "hdr_mode=", 9)) v = atoi(l + 9); fclose(c); }
   return v != 0;
 }
 #include <errno.h>
@@ -126,7 +126,18 @@ static int try_patch(pid_t pid) {
     if (kernel_proc_copyout(pid, CAVE_STATE, rec, sizeof rec)) return 0;
     for (size_t i = 0; i < sizeof rec; i++) used |= rec[i];
     if (used) { fprintf(g_log, "registro do 3o buffer (%#llx) em uso por outro patch: nada aplicado\n", (unsigned long long)CAVE_STATE);
-      notify("LPZ Framegen: another game patch uses the memory LPZ needs. Frame generation not started"); return -8; } }
+      notify_fail("LPZ: 60 FPS off - another mod uses the memory LPZ needs. The game runs at 30 FPS"); return -8; } }
+  { const char *vc = vi_hard_conflict();   /* (0038) uma opcao ligada do VI-Patch usa a mesma memoria: nao mexe em nada */
+    if (vc) { fprintf(g_log, "VI-Patch \"%s\" ligado: usa a mesma memoria do LPZ; nada aplicado (o VI-Patch tem prioridade)\n", vc);
+      { char m[160]; snprintf(m, sizeof m, "LPZ: 60 FPS off - turn off the VI-Patch option \"%s\" to use LPZ", vc); notify_fail(m); } return -9; } }
+  { static int eh_fails;   /* (0040) o boot3 pega o jogo no 1o milissegundo: o modulo pode ainda nao estar todo na lista */
+    uint64_t ehb = eh_cave_base(pid, eh_fails ? NULL : g_log);   /* (0038) fora das cavernas de .text/bss do VI-Patch */
+    if ((!ehb || eh_make_exec(pid, ehb, NULL)) && ++eh_fails < 1500) return 0;   /* (0040) tenta de novo */
+    if (eh_fails) fprintf(g_log, "eh-cave: %d tentativa(s) ate a area ficar pronta\n", eh_fails);
+    if (!ehb || eh_make_exec(pid, ehb, g_log)) { fprintf(g_log, "area de codigo no .eh_frame indisponivel: nada aplicado\n");
+      notify_fail("LPZ: 60 FPS couldn't start. Restart the game to try again"); return -9; }
+    g_cave_va = ehb + EH_CAVE3_OFF; }
+  _Static_assert(sizeof CAVE_CODE <= EH_CAVE3_MAX, "rotina do 3o buffer grande demais");
   const uint64_t POOL_STOCK = 0x185c00000ULL, POOL_NEW = POOL_STOCK - POOL_CUT;
   for (int i = 0; i < 10; i++) {
     uint64_t v = 0; kernel_proc_copyout(pid, BASE + POOL_RVAS[i], &v, 8);
@@ -144,16 +155,21 @@ static int try_patch(pid_t pid) {
   /* rotina do 3o buffer + troca da chamada do registro */
   uint8_t h[5]; kernel_proc_copyout(pid, CAVE_HOOK, h, 5);
   if (memcmp(h, CAVE_ORIG, 5)) { fprintf(g_log, "chamada do registro diferente: %02x%02x%02x%02x%02x\n", h[0], h[1], h[2], h[3], h[4]); return -5; }
-  static const uint8_t zero[0x28];
+  static const uint8_t zero[0x68];   /* (0037) ate +0x5f: entrada da 2a saida guardada pela rotina; (0039) +0x60 tipo da memoria */
   kernel_proc_copyin(pid, zero, CAVE_STATE, sizeof zero);
-  uint32_t opts = read_hdr_opt() ? 1u : 0u;              /* bit 0: 3o buffer tambem em HDR */
+  /* (0036) bit 0: 3o buffer tambem em HDR. Sempre ligado: a opcao saiu do menu, mas um hdr_mode=0 gravado por versao antiga
+   * deixava o LPZ de fora em HDR sem o jogador conseguir mudar (fw 12.40, menu nunca abria) */
+  uint32_t opts = 1u;
   kernel_proc_copyin(pid, &opts, CAVE_STATE + 0x24, 4);
-  fprintf(g_log, "HDR experimental: %s (hdr_mode no config)\n", opts ? "ligado" : "desligado");
-  int r1 = write_code(pid, CAVE_ADDR, CAVE_CODE, sizeof CAVE_CODE);
-  int r2 = write_code(pid, CAVE_HOOK, CAVE_CALL, 5);
-  uint8_t c1[16], c2[5]; kernel_proc_copyout(pid, CAVE_ADDR, c1, 16); kernel_proc_copyout(pid, CAVE_HOOK, c2, 5);
-  int ok = !memcmp(c1, CAVE_CODE, 16) && !memcmp(c2, CAVE_CALL, 5);
-  fprintf(g_log, "3o buffer: rotina rc=%d gancho rc=%d confere=%d\n", r1, r2, ok);
+  fprintf(g_log, "HDR: 3o buffer tambem em HDR (sempre; hdr_mode do config ignorado)\n");
+  /* (0038) a rotina primeiro (conferida byte a byte, a area continua executavel); o gancho so se ela ficou certa */
+  int32_t crel = (int32_t)(g_cave_va - (CAVE_HOOK + 5));
+  uint8_t call[5] = {0xe8}; memcpy(call + 1, &crel, 4);
+  int r1 = eh_write(pid, g_cave_va, CAVE_CODE, sizeof CAVE_CODE);
+  int r2 = r1 ? -1 : write_code(pid, CAVE_HOOK, call, 5);
+  uint8_t c2[5]; kernel_proc_copyout(pid, CAVE_HOOK, c2, 5);
+  int ok = !r1 && !memcmp(c2, call, 5);
+  fprintf(g_log, "3o buffer: rotina %#llx rc=%d gancho rc=%d confere=%d\n", (unsigned long long)g_cave_va, r1, r2, ok);
   return ok ? 1 : -6;
 }
 /* Correcoes do jogo trazidas do FPS Unlocker (leomars32012-cyber) (PPSA38500 01.002.001), so as correcoes:
@@ -240,15 +256,18 @@ static void apply_fix_group(pid_t pid, const struct fix_site *s, int n, const ch
   }
   fprintf(g_log, "%s: aplicada rc=%d\n", name, rc);
 }
+static void notify_fail(const char *msg) { FILE *w = fopen("/data/lpz/boot3_avisou", "w"); if (w) fclose(w); notify(msg); }
 int main(void) {
   mkdir("/data/lpz", 0777);
-  rename("/data/lpz/boot3.txt", "/data/lpz/boot3_anterior.txt");   /* keep the last launch's log: this one waits for the next */
-  g_log = fopen("/data/lpz/boot3.txt", "w"); if (!g_log) return 1;
+  g_log = fopen("/data/lpz/LPZ_LOG.txt", "a"); if (!g_log) return 1;   /* (0036) um log so */
   setvbuf(g_log, NULL, _IONBF, 0);
+  fprintf(g_log, "----- boot3 (correcoes na abertura do jogo) -----\n");
   fprintf(g_log, "lpz framegen boot3 %s: esperando o jogo abrir\n", LPZ_VERSION);
-  if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ Framegen: close the game and run again"); return 1; }
+  if (find_game() > 0) { fprintf(g_log, "o jogo ja esta aberto: feche e rode de novo\n"); fclose(g_log); notify("LPZ: close the game first, then load LPZ"); return 1; }
 #ifndef WAIT_FOREVER
-  notify("LPZ Framegen: ready. Start the game");
+  /* (0035) disparado de novo pelo launcher depois de o jogo fechar (ou dos 10 min): espera calado */
+  if (access("/data/lpz/boot3_quieto", F_OK)) notify("LPZ: ready. Start the game");
+  else { remove("/data/lpz/boot3_quieto"); fprintf(g_log, "(de novo, sem notificacao)\n"); }
 #endif
   long start = ms_now(); pid_t pid = -1;
 #ifdef WAIT_FOREVER
@@ -279,18 +298,27 @@ int main(void) {
 #ifdef LPZ_SKIP_INTRO
     apply_fix_group(pid, INTRO_FIX, 2, "pular a intro (build de teste)");
 #endif
-    if (read_weather_fix()) apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");
+    if (vi_on("Weather fix") || vi_on("Weather fix Classic")) fprintf(g_log, "weather_fix: o VI-Patch cuida (vipatch.txt): LPZ nao aplica\n");   /* (0038) */
+    else if (read_weather_fix()) apply_fix_group(pid, WEATHER_FIX, 7, "weather_fix (clima)");
     else fprintf(g_log, "weather_fix: desligada (weather_fix=0 no config)\n");
     apply_fix_group(pid, MB_FIX, 2, "motion blur");
-    if (read_no_vignette()) apply_fix_group(pid, VIG_FIX, 2, "vignette (bordas escuras)");
+    if (vi_on("No Vignette")) fprintf(g_log, "vignette: o VI-Patch cuida (No Vignette): LPZ nao aplica\n");   /* (0038) */
+    else if (read_no_vignette()) apply_fix_group(pid, VIG_FIX, 2, "vignette (bordas escuras)");
     else fprintf(g_log, "vignette: como o jogo vem (no_vignette=0)\n");
     if (read_native_gfx()) fprintf(g_log, "graficos: como o jogo vem (gfx_leve=1 no config liga sombras e volumetricos leves)\n");
     else apply_fix_group(pid, GFX_FIX, 3, "graficos (sombras, volumetricos)");
-    int pct = read_res_pct(); build_res_fix(pct);
-    fprintf(g_log, "resolucao interna: %d%%\n", pct);
+    int pct = read_res_pct();
+    /* (0046) "1080p" no VI-Patch: antes o LPZ deixava a resolucao com ele, mas o jogo seguia em 2560x1440 (o padrao, 1440p)
+     * e a frame gen recusava ("texturas fora do previsto"; PS5 comum, fw 11.00). O LPZ tem prioridade (usuario, 03/12): aplica
+     * a resolucao dele (60% padrao) mesmo com o 1080p ligado; se o VI-Patch ja tiver mexido no mesmo ponto, apply_fix_group
+     * ve os bytes diferentes e nao escreve (fica no log). */
+    if (vi_on("1080p")) fprintf(g_log, "resolucao interna: %d%% (VI-Patch com 1080p ligado: o LPZ tem prioridade)\n", pct);
+    else fprintf(g_log, "resolucao interna: %d%%\n", pct);
+    build_res_fix(pct);
     apply_fix_group(pid, &g_res_fix, 1, "resolucao interna (TAA2U)");
     if (frozen) kill(pid, SIGCONT); }
   fclose(g_log);
-  notify(r == 1 ? "LPZ Framegen: third buffer + 128 MB pool ready" : "LPZ Framegen: not applied, see heap.txt");
+  if (r == 1) notify("LPZ: game detected. 60 FPS turns on by itself after loading - just play");   /* (0042) */
+  else if (r != 0 && r != -8 && r != -9) notify_fail("LPZ: 60 FPS couldn't start. Restart the game to try again");   /* -8/-9 ja avisaram; 0 = o jogo fechou */
   return r == 1 ? 0 : 1;
 }

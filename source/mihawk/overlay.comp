@@ -44,10 +44,10 @@ float glyph(int ch, vec2 p) {
 	case 3: d = min(arc(p, vec2(0.3, 0.26), 0.26, PI * 1.05, PI * 0.5), arc(p, vec2(0.3, 0.75), 0.25, PI * 1.5, PI * 0.95)); break;
 	case 4: d = min(min(seg(p, vec2(0.46, 0.0), vec2(0.46, 1.0)), seg(p, vec2(0.46, 0.0), vec2(0.0, 0.7))), seg(p, vec2(0.0, 0.7), vec2(0.6, 0.7))); break;
 	case 5: d = min(min(seg(p, vec2(0.56, 0.0), vec2(0.06, 0.0)), seg(p, vec2(0.06, 0.0), vec2(0.03, 0.45))), arc(p, vec2(0.3, 0.68), 0.3, PI * 1.2, PI * 0.85)); break;
-	case 6: d = min(abs(length(p - vec2(0.3, 0.7)) - 0.3), seg(p, vec2(0.5, 0.0), vec2(0.04, 0.6))); break;
+	case 6: d = min(abs(length(p - vec2(0.3, 0.7)) - 0.3), arc(p, vec2(0.7, 0.7), 0.7, PI, PI * 1.4)); break;   // (0032) haste curva, saindo da bolinha
 	case 7: d = min(seg(p, vec2(0.0, 0.0), vec2(0.6, 0.0)), seg(p, vec2(0.6, 0.0), vec2(0.18, 1.0))); break;
 	case 8: d = min(abs(length(p - vec2(0.3, 0.24)) - 0.23), abs(length(p - vec2(0.3, 0.73)) - 0.27)); break;
-	case 9: d = min(abs(length(p - vec2(0.3, 0.3)) - 0.3), seg(p, vec2(0.1, 1.0), vec2(0.56, 0.4))); break;
+	case 9: d = min(abs(length(p - vec2(0.3, 0.3)) - 0.3), arc(p, vec2(-0.1, 0.3), 0.7, 0.0, PI * 0.4)); break;   // (0032) idem, de cabeca para baixo
 	case 10: d = min(min(seg(p, vec2(0.04, 0.0), vec2(0.04, 1.0)), seg(p, vec2(0.04, 0.0), vec2(0.56, 0.0))), seg(p, vec2(0.04, 0.48), vec2(0.46, 0.48))); break;   // F
 	case 11: d = min(min(seg(p, vec2(0.04, 0.0), vec2(0.04, 1.0)), seg(p, vec2(0.04, 0.0), vec2(0.3, 0.0))), min(seg(p, vec2(0.04, 0.54), vec2(0.3, 0.54)), arc(p, vec2(0.3, 0.27), 0.27, PI * 1.5, PI * 0.5))); break;   // P
 	case 12: d = min(min(arc(p, vec2(0.3, 0.26), 0.26, PI * 0.83, PI * 1.83), seg(p, vec2(0.075, 0.39), vec2(0.525, 0.61))), arc(p, vec2(0.3, 0.74), 0.26, PI * 1.83, PI * 0.83)); break;   // S

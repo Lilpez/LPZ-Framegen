@@ -17,6 +17,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/types.h>
+#include <unistd.h>
 #include <ps5/kernel.h>
 
 #define EH_BASE_VA     0x400000ULL     /* eboot del juego */
@@ -66,13 +67,49 @@ static uint64_t eh_cave_base(pid_t pid, FILE *log) {
   return base;
 }
 
-/* RWX (7) sobre las paginas de 16 KB que cubren la cueva, igual que PS Patch System; confirma que quedo ejecutable. */
+/* Verify each covering page. Only request a change for a page with known, insufficient permissions. */
 static int eh_make_exec(pid_t pid, uint64_t base, FILE *log) {
-  intptr_t pg = (intptr_t)(base & ~0x3fffULL); size_t n = (size_t)(((base + EH_SPAN + 0x3fff) & ~0x3fffULL) - (uint64_t)pg);
-  int rc = kernel_mprotect(pid, pg, n, 7);
-  int prot = kernel_get_vmem_protection(pid, pg, n);
-  if (log) fprintf(log, "eh-cave: mprotect(RWX) rc=%d prot=%#x\n", rc, prot);
-  return (rc == 0 && prot >= 0 && (prot & 7) == 7) ? 0 : -1;
+  const uint64_t page = 0x4000;
+  const uint64_t mask = page - 1;
+  if (!base || base > (uint64_t)INTPTR_MAX - EH_SPAN - mask) return -1;
+  const uint64_t pg = base & ~mask;
+  const uint64_t end = (base + EH_SPAN + mask) & ~mask;
+  int requested = 0;
+
+  for (uint64_t p = pg; p < end; p += page) {
+    int prot = kernel_get_vmem_protection(pid, p, page);
+    int rc = 0;
+    for (int attempt = 0; attempt < 3 && (prot < 0 || (prot & 7) != 7); attempt++) {
+      if (prot >= 0) {
+        requested = 1;
+        rc = kernel_mprotect(pid, p, page, 7);
+      }
+      prot = kernel_get_vmem_protection(pid, p, page);
+      if ((prot < 0 || (prot & 7) != 7) && attempt < 2) usleep(10000);
+      if (prot < 0 || (prot & 7) != 7) prot = kernel_get_vmem_protection(pid, p, page);
+    }
+    if (prot < 0 || (prot & 7) != 7) {
+      if (log) fprintf(log, "eh-cave: page %#lx not RWX after checks (mprotect rc=%d, prot=%#x)\n",
+                       (unsigned long)p, rc, (unsigned)prot);
+      return -1;
+    }
+  }
+  if (!requested) {
+    if (log) fprintf(log, "eh-cave: already RWX (%#lx +%#zx)\n",
+                     (unsigned long)pg, (size_t)(end - pg));
+    return 0;
+  }
+  for (uint64_t p = pg; p < end; p += page) {
+    int prot = kernel_get_vmem_protection(pid, p, page);
+    if (prot < 0 || (prot & 7) != 7) {
+      if (log) fprintf(log, "eh-cave: final check page %#lx not RWX (prot=%#x)\n",
+                       (unsigned long)p, (unsigned)prot);
+      return -1;
+    }
+  }
+  if (log) fprintf(log, "eh-cave: verified RWX (%#lx +%#zx)\n",
+                   (unsigned long)pg, (size_t)(end - pg));
+  return 0;
 }
 
 /* escribe y verifica (sin devolver la proteccion: tiene que seguir ejecutable) */

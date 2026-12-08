@@ -1,4 +1,4 @@
-# LPZ Framegen
+# LPZ LILFORKgen
 
 Frame generation injected into a PS5 game on a jailbroken **base PS5**: the game runs at a locked 30 FPS and LPZ Framegen inserts a generated frame between every two real ones, so the TV gets **60 frames per second**. Research code.
 

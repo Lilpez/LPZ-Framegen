@@ -9,6 +9,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <time.h>
+#include <strings.h>
 #define WEB_PORT 7979
 static int g_web = -1;
 static void web_before(void);
@@ -38,6 +40,8 @@ static int web_ip(char *out, size_t n) {
   close(s); return ok;
 }
 
+#define W_403 "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+#define W_404 "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 static void w_send(int s, const char *p, size_t n) { while (n) { ssize_t w = send(s, p, n, 0); if (w <= 0) return; p += w; n -= (size_t)w; } }
 static size_t w_js(char *o, size_t n, const char *t) {   /* texto JSON entre aspas */
   size_t L = 0; if (n < 3) return 0; o[L++] = '"';
@@ -69,7 +73,40 @@ static size_t web_state(char *o, size_t n, int page, int sel) {
   g_page = gp; g_sel = gs; g_ov_dirty = od; g_hwarn = hw; memcpy(g_h1, h1, 64); memcpy(g_h2, h2, 64); memcpy(g_ui, ui_keep, sizeof g_ui);
   return L;
 }
-static int w_arg(const char *q, const char *key) { const char *p = strstr(q, key); return p ? atoi(p + strlen(key)) : -1; }
+/* valor numerico de 'key' na query (ex.: "p=" em "?p=1&s=3"). So olha a linha do pedido, nunca os cabecalhos, e so aceita a
+ * chave no inicio da query ou depois de '&' (senao "s=" casaria dentro de outra chave). */
+static int w_arg(const char *q, const char *key) {
+  size_t kl = strlen(key);
+  for (const char *p = strchr(q, '?'); p && *p && *p != ' ' && *p != '\r' && *p != '\n'; p++)
+    if ((*p == '?' || *p == '&') && !strncmp(p + 1, key, kl)) return atoi(p + 1 + kl);
+  return -1;
+}
+static char w_argc(const char *q, const char *key) {   /* primeira letra do valor (k=r|l|x) */
+  size_t kl = strlen(key);
+  for (const char *p = strchr(q, '?'); p && *p && *p != ' ' && *p != '\r' && *p != '\n'; p++)
+    if ((*p == '?' || *p == '&') && !strncmp(p + 1, key, kl)) return p[1 + kl];
+  return 0;
+}
+/* valor de um cabecalho (sem diferenciar maiusculas no nome), copiado para out; 0 se nao tem */
+static int w_header(const char *req, const char *name, char *out, size_t n) {
+  size_t nl = strlen(name);
+  for (const char *l = strstr(req, "\r\n"); l && l[2]; l = strstr(l + 2, "\r\n")) {
+    const char *h = l + 2; if (h[0] == '\r') break;   /* fim dos cabecalhos */
+    if (!strncasecmp(h, name, nl) && h[nl] == ':') {
+      h += nl + 1; while (*h == ' ' || *h == '\t') h++;
+      size_t k = 0; while (h[k] && h[k] != '\r' && h[k] != '\n' && k < n - 1) { out[k] = h[k]; k++; }
+      out[k] = 0; return 1;
+    }
+  }
+  return 0;
+}
+/* Host so pode ser um IP (com ou sem :porta). Um site na internet que aponta o proprio nome para o IP do PS5
+ * (DNS rebinding) chega com o nome dele no Host e e recusado. */
+static int w_host_ok(const char *req) {
+  char h[80]; if (!w_header(req, "Host", h, sizeof h) || !h[0]) return 0;
+  for (const char *p = h; *p; p++) if (!((*p >= '0' && *p <= '9') || *p == '.' || *p == ':')) return 0;
+  return 1;
+}
 
 static const char WEB_HTML[] =
 "<!doctype html><html><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>LPZ Framegen</title><style>"
@@ -89,7 +126,7 @@ static const char WEB_HTML[] =
 ".note{color:#606878;font-size:13px;text-align:center;margin-top:10px}</style></head><body><div class=p id=m>Loading...</div><script>"
 "var P=0,S=0,busy=0;function q(u,o){return fetch(u,o).then(function(r){return r.json()})}"
 "function load(){if(busy)return;q('/state?p='+P+'&s='+S).then(draw).catch(function(){})}"
-"function act(i,k){busy=1;S=i;q('/act?p='+P+'&s='+i+'&k='+k,{method:'POST'}).then(function(j){busy=0;draw(j)}).catch(function(){busy=0})}"
+"function act(i,k){busy=1;S=i;q('/act?p='+P+'&s='+i+'&k='+k,{method:'POST',headers:{'X-LPZ':'1'}}).then(function(j){busy=0;draw(j)}).catch(function(){busy=0})}"
 "function go(p,s){P=p;S=s;load()}function e(t){return String(t||'').replace(/[&<>]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;'}[c]})}"
 "function draw(j){var h='',R=j.rows;for(var n=0;n<R.length;n++){var r=R[n],c=r.s?' s':'',on=\"onclick='\";"
 "if(r.k==0){h+=\"<div class=hd><div class=t><b>LPZ</b> Framegen</div>\"+(r.v?\"<span class=ver>\"+e(r.v)+'</span>':'')+'</div><div class=sub>'+e(j.page?r.l:(j.game?'Changes apply in the game right away':'Game closed: changes apply when it starts'))+'</div>'}"
@@ -106,16 +143,24 @@ static const char WEB_HTML[] =
 "function sel(i){S=i;load()}load();setInterval(load,1500)</script></body></html>";
 
 static void web_serve(int s) {
-  static char req[4096]; size_t n = 0; struct timeval tv = {0, 300000}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  while (n < sizeof req - 1) { ssize_t r = recv(s, req + n, sizeof req - 1 - n, 0); if (r <= 0) break; n += (size_t)r; req[n] = 0; if (strstr(req, "\r\n\r\n")) break; }
+  /* o laco do injetor espera aqui: no maximo ~300 ms no total, mesmo se o cliente mandar um byte de cada vez */
+  static char req[4096]; size_t n = 0; struct timeval tv = {0, 100000}; setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+  while (n < sizeof req - 1) { ssize_t r = recv(s, req + n, sizeof req - 1 - n, 0); if (r <= 0) break; n += (size_t)r; req[n] = 0; if (strstr(req, "\r\n\r\n")) break;
+    clock_gettime(CLOCK_MONOTONIC, &t1); if ((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000 > 300) break; }
   req[n] = 0;
+  if (!w_host_ok(req)) { w_send(s, W_403, sizeof W_403 - 1); close(s); return; }
   static char body[16384]; size_t bl = 0; const char *ct = "application/json";
   if (!strncmp(req, "GET / ", 6) || !strncmp(req, "GET /? ", 7)) { ct = "text/html; charset=utf-8"; bl = sizeof WEB_HTML - 1; memcpy(body, WEB_HTML, bl); }
   else if (!strncmp(req, "GET /state?", 11) || !strncmp(req, "POST /act?", 10)) {
     web_before();
     int p = w_arg(req, "p=") == 1 ? 1 : 0, sl = w_arg(req, "s="); if (sl < 0 || sl >= (p ? NADV : NMAIN)) sl = 0;
     if (req[0] == 'P') {
-      const char *k = strstr(req, "k="); char kc = k ? k[2] : 0;
+      /* so a nossa pagina manda X-LPZ: outro site no navegador do celular nao consegue (o navegador pede permissao antes,
+       * e nunca respondemos que sim), entao nao muda opcoes nem dispara o "Report a problem" escondido */
+      char xh[8]; if (!w_header(req, "X-LPZ", xh, sizeof xh)) {
+        w_send(s, W_403, sizeof W_403 - 1); close(s); return; }
+      char kc = w_argc(req, "k=");
       uint32_t bt = kc == 'r' ? BT_RIGHT : kc == 'l' ? BT_LEFT : kc == 'x' ? BT_CROSS : 0;
       int skip = (!p && (sl == IT_ADV || sl == IT_CLOSE)) || (p && sl == AV_BACK) || (p && sl == AV_REPORT && bt != BT_CROSS);   /* paginas: na propria pagina */
       if (bt && !skip) { int gp = g_page, gs = g_sel; menu_change(p, sl, bt); g_page = gp; g_sel = gs;
@@ -123,7 +168,7 @@ static void web_serve(int s) {
         web_after(); }
     }
     bl = web_state(body, sizeof body, p, sl);
-  } else { w_send(s, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", 66); close(s); return; }
+  } else { w_send(s, W_404, sizeof W_404 - 1);   /* antes: 66 fixo, 2 bytes alem da string (ela tem 64) */ close(s); return; }
   char hd[200]; int hl = snprintf(hd, sizeof hd, "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nCache-Control: no-store\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n", ct, bl);
   w_send(s, hd, (size_t)hl); w_send(s, body, bl); close(s);
 }

@@ -47,7 +47,12 @@ static const int RES_VAL[] = {50, 55, 60, 65, 67};
 struct settings {
   int fg, modo, res, sharp, fila, fps, c_menu, c_fg, fluxo, preset, gfx, fx, blur;   /* fx: chaves do Guard (1 legenda, 2 borda, 4 textos, 16 zona do carro sem conferencia, 32 sem conferencia geral) */   /* res, sharp, c_menu, c_fg, fluxo: indices; gfx: 0 Performance, 1 Native */
 };
-static struct settings g_set = {1, 7, 2, 4, 2, 0, 0, 1, 0, 1, 0, 49, 0};   /* (30/11) padrao: MihawkGen, preset Performance (gerador + personagem + legenda), fila 2, sem FPS na tela */
+#ifdef LPZ_STABLE
+/* (fork) perfil estavel: fila 3 ("Smoother") = ritmo mais regular, um pouco mais de atraso. O resto igual ao padrao. */
+static struct settings g_set = {1, 7, 2, 4, 3, 0, 0, 1, 0, 1, 0, 49, 0};
+#else
+static struct settings g_set = {1, 7, 2, 4, 2, 0, 0, 1, 0, 1, 0, 49, 0};
+#endif   /* (30/11) padrao: MihawkGen, preset Performance (gerador + personagem + legenda), fila 2, sem FPS na tela */
 static const int FLUXO_PCT[] = {50, 65, 75};
 static const char *const MODO_CFG[] = {"mihawk", "lossless", "qualidade", "vetores", "captura", "hibrido", "guard", "mihawkguard"};
 static const char *const MODO_NAME[] = {"MihawkGen (no Guard)", "Lossless", "Lossless Quality", "Game vectors", "Capture (test)", "Lossless + vectors", "Lossless + Guard", "MihawkGen + Guard"};
@@ -87,7 +92,13 @@ static int g_vg_hold = 0;    /* vetores do jogo: frame gen segurada ate achar as
 static int g_ib = 0;  /* desligado: no PS5 o INDIRECT_BUFFER vindo da lista do jogo travou a abertura */                                   /* lista por INDIRECT_BUFFER (lista_ib=0 desliga) */
 static int g_hdr_opt = 1, g_hdr_boot = 1;   /* "hdr=1": frame gen tambem com o jogo em HDR (experimental; o boot3 le ao abrir o jogo) */
 static int g_vig_boot = 1;   /* o que valia quando o jogo abriu (o boot3 aplica na abertura) */
-static int g_hdr_guard = 1, g_no_vig = 1, g_weather = 1, g_weather_boot = 1, g_network = 1;   /* (0012) g_network: 0 = sem pagina e sem report */   /* (0004) g_weather: correcao de clima embutida */
+static int g_hdr_guard = 1, g_no_vig = 1, g_weather = 1, g_weather_boot = 1, g_network =
+#ifdef LPZ_OFFLINE
+  0;   /* (fork) tudo local: sem pagina web, sem report, sem consulta de versao */
+#else
+  1;
+#endif
+/* (0012) g_network: 0 = sem pagina e sem report */   /* (0004) g_weather: correcao de clima embutida */
 static int g_hdr_guard_dummy_0004;   /* em HDR fica o gerador puro (30/11: a textura de vetores do jogo chega com LIXO em HDR; "hdr_guard=1" so para teste); "no_vignette=0": vignette do jogo (o boot3 le) */
 static int g_hdr_now = 0;                   /* o jogo esta em HDR nesta sessao (o injetor preenche) */
 /* (0041) em HDR o jogo entrega os mesmos vetores/profundidade do SDR (2304x1296, achados depois da 2a busca); a "textura com lixo"
@@ -143,7 +154,11 @@ static void settings_load(void) {
       if (cfg_int(l, "hdr_mode", &v)) g_hdr_opt = 1;   /* (0036) sempre experimental: hdr_mode=0 antigo ignorado (e regravado 1) */
       if (cfg_int(l, "hdr_guard", &v)) g_hdr_guard = v != 0;
       if (cfg_int(l, "no_vignette", &v)) g_no_vig = v != 0;
-      if (cfg_int(l, "network", &v)) g_network = v != 0;   /* (0012, ideia da danidomi) */
+#ifdef LPZ_OFFLINE
+      (void)0;   /* (fork) build offline: network fica 0, o config nao liga de volta */
+#else
+      if (cfg_int(l, "network", &v)) g_network = v != 0;
+#endif   /* (0012, ideia da danidomi) */
       if (cfg_int(l, "weather_fix", &v)) g_weather = v != 0;   /* (0004, danidomi) 0 = correcao de clima embutida desligada */
       if (cfg_int(l, "gfx_leve", &v)) g_set.gfx = v == 0;   /* gfx: 1 = como o jogo vem (padrao), 0 = sombras/volumetricos leves */
       if (cfg_int(l, "vg_etapa", &v)) g_vg_stage = v;

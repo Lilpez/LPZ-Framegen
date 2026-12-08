@@ -118,7 +118,7 @@ static void web_after(void) { settings_save(); apply_live(g_web_pid); ui_push(g_
 #if __has_include("report_topic.h")
 #include "report_topic.h"
 #endif
-#ifdef LPZ_REPORT_TOPIC
+#if defined(LPZ_REPORT_TOPIC) && !defined(LPZ_OFFLINE)
 #define LPZ_HAS_REPORT 1
 static const char *report_topic(void) {
   static char t[64]; static const volatile char key[] = "LPZ-ntfy-2026"; const char *src = LPZ_REPORT_TOPIC_X;   /* volatile: o compilador nao desembaralha em tempo de compilacao */ size_t n = sizeof LPZ_REPORT_TOPIC_X - 1;
@@ -193,8 +193,12 @@ static int game_gone(pid_t pid) {
 static pid_t find_game(void) {
   int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PROC, 0}; size_t sz = 0; pid_t found = -1;
   if (sysctl(mib, 4, NULL, &sz, NULL, 0)) return -1;
-  void *buf = malloc(sz); if (!buf || sysctl(mib, 4, buf, &sz, NULL, 0)) return -1;
-  for (char *p = buf; p < (char *)buf + sz;) { struct kinfo_proc *ki = (struct kinfo_proc *)p; p += ki->ki_structsize;
+  sz += sz / 8;   /* folga: processos novos entre as duas chamadas */
+  void *buf = malloc(sz); if (!buf) return -1;
+  if (sysctl(mib, 4, buf, &sz, NULL, 0)) { free(buf); return -1; }   /* antes vazava o buffer a cada tentativa */
+  for (char *p = buf, *end = (char *)buf + sz; p + sizeof(int) <= end;) { struct kinfo_proc *ki = (struct kinfo_proc *)p;
+    if (ki->ki_structsize <= 0 || p + ki->ki_structsize > end) break;   /* tamanho 0 ou cortado: antes era laco infinito / leitura fora */
+    p += ki->ki_structsize;
     app_info_t ai; memset(&ai, 0, sizeof ai);
     if (!sceKernelGetAppInfo(ki->ki_pid, &ai) && !strcmp(ki->ki_comm, "eboot.bin") && strstr(ai.title_id, "38500")) { found = ki->ki_pid; break; } }
   free(buf); return found;
@@ -364,8 +368,8 @@ static int upload(pid_t pid, uint64_t va, const void *src, uint64_t len, FILE *f
     uint64_t n = len - done < MH_STG_SIZE ? len - done : MH_STG_SIZE, n8 = (n + 7) & ~7ULL;
     if (kernel_proc_copyin(pid, (const uint8_t *)src + done, g_stg, n)) { rc = -1; break; }
     uint64_t req[2] = {off + done, n8}; uint32_t seq = ++g_seq;
-    kernel_proc_copyin(pid, req, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, copy_off), 16);
-    kernel_proc_copyin(pid, &seq, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, copy_seq), 4);
+    if (kernel_proc_copyin(pid, req, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, copy_off), 16) ||
+        kernel_proc_copyin(pid, &seq, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, copy_seq), 4)) { rc = -1; break; }   /* jogo saindo: nao espera 2 s */
     int w = 0; uint32_t d = 0;
     for (; w < 1000; w++) { usleep(2000); kernel_proc_copyout(pid, MH_STATE_ADDR + __builtin_offsetof(struct mh_state, copy_done), &d, 4); if (d == seq) break; }   /* (0027) 2 ms */
     if (d != seq) rc = -2;

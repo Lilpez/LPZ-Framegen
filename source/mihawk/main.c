@@ -118,7 +118,7 @@ static void web_after(void) { settings_save(); apply_live(g_web_pid); ui_push(g_
 #if __has_include("report_topic.h")
 #include "report_topic.h"
 #endif
-#ifdef LPZ_REPORT_TOPIC
+#if defined(LPZ_REPORT_TOPIC) && !defined(LPZ_OFFLINE)
 #define LPZ_HAS_REPORT 1
 static const char *report_topic(void) {
   static char t[64]; static const volatile char key[] = "LPZ-ntfy-2026"; const char *src = LPZ_REPORT_TOPIC_X;   /* volatile: o compilador nao desembaralha em tempo de compilacao */ size_t n = sizeof LPZ_REPORT_TOPIC_X - 1;

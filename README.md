@@ -372,3 +372,14 @@ Shaders are compiled for gfx1030 with Mesa RADV. The payloads build with the [ps
 - **Lossless Scaling** is a product of THS and is not part of this project.
 
 LPZ Framegen is free software, released under the **GNU General Public License v3.0 or later** (see `LICENSE`). It comes with no warranty. Use at your own risk.
+
+## Fork: stable + offline build
+
+Two optional build flags (add them to your compiler flags, for example `-DLPZ_OFFLINE -DLPZ_STABLE`):
+
+| Flag | What it does |
+| --- | --- |
+| `LPZ_OFFLINE` | Everything stays on the PS5: no browser menu on port 7979, no "Report a problem" upload, no GitHub version check. `network=1` in `config.txt` cannot turn it back on. Use the in-game menu (L1+R1+Right). |
+| `LPZ_STABLE` | Starts with *Input lag* on *Smoother* (frame queue of 3): steadier 60 FPS pacing for a little more input delay. |
+
+LPZ never pushes past 60: the game stays at its own 30 FPS (with a 32.5 ms floor per game frame) and one generated frame goes between every two real ones. For the steadiest result also keep: *Performance* preset, *Render resolution* 60%, *Lighter graphics* on, *Output resolution* 4K, SDR, a 60 Hz display with 120 Hz off, and no other FPS or resolution patch running.

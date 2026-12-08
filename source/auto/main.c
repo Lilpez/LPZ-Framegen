@@ -208,7 +208,7 @@ int main(void) {
     { char l5[80]; snprintf(l5, sizeof l5, "passo 5: IP=%s, mandando a notificacao", ip[0] ? ip : "(nenhum)"); logf2(l5); }
     if (ip[0]) snprintf(m, sizeof m, "LPZ " LPZ_VERSION " ready - open the game (settings: http://%s:%d)", ip, WEB_PORT); else snprintf(m, sizeof m, "LPZ " LPZ_VERSION " ready - open the game");   /* (0042) */
     notify(m); }
-#ifdef LPZ_UPDATE_CHECK
+#if defined(LPZ_UPDATE_CHECK) && !defined(LPZ_OFFLINE)
   logf2("passo 6: consulta de versao");
   update_check_start();
 #endif

@@ -64,7 +64,14 @@ def kernel_info(sid):
         code = open(kpath(sid, 'bin'), 'rb').read(); i = d.find(code[:32]); assert i > 0, sid
     else:                                                            # RADV ajustado (sem LLVM): codigo tirado do cache
         code, i = cache_code(kpath(sid, 'cache'))
-    base = i - 1320
+    # Mesa can move the code section without preserving the old 1320-byte
+    # header-to-code offset. Locate the resource-register pair in the header.
+    # Reject missing or ambiguous matches instead of using incorrect metadata.
+    candidates = [o for o in range(0, i - 8, 4)
+                  if (struct.unpack_from('<I', d, o)[0] & 0xffffffc0) == 0x602c0000
+                  and 1 <= (struct.unpack_from('<I', d, o + 4)[0] >> 1) & 31 <= 16]
+    assert len(candidates) == 1, (sid, candidates)
+    base = candidates[0] - 0xcc
     w = lambda o: struct.unpack_from('<I', d, o + base)[0]
     dis = txt.split('disasm:', 1)[1]
     assert 'scratch_load' not in dis and 'scratch_store' not in dis, '%s usa scratch flat' % sid

@@ -379,6 +379,15 @@ Remove LPZ Framegen from PS5 Payload Manager and delete the `/data/lpz/` folder.
 
 Shaders are compiled for gfx1030 with Mesa RADV. The payloads build with the [ps5-payload-sdk](https://github.com/ps5-payload-dev/sdk): set `PS5_PAYLOAD_SDK` and compile the injector with `-DMODE=2 -DAUTO -DNO_LSFG`. "Report a problem" needs a private `source/mihawk/report_topic.h` (template in `report_topic.h.example`); without it the build works and the report is disabled.
 
+### Game versions
+
+`source/shared/game_build.h` holds every address that depends on the game version. `-DLPZ_GAME=1002` (01.002.001, the default) or `-DLPZ_GAME=1003` (01.003.001) picks the table; one ELF is for one version. PPSA01547, PPSA38500 and PPSA29660 are recognised in both. On Linux: `PS5_PAYLOAD_SDK=/path/to/ps5-payload-sdk source/build_linux.sh 1003 out.elf` (or `1002`).
+
+- `source/boot3/mkcave3.py` and `source/tools/port_blobs.py` generate the version-dependent routines from the 01.002.001 ones; the build script runs both.
+- `source/tools/test` has PC tests: the re-addressed routines in an emulator, and `boot3` against a simulated game memory.
+- Not available on 01.003.001 (address not known yet): *Vignette* off, *Field of view*, native 1440p / 1080p output. The rows are grey.
+- Next to Leonida Enhanced Edition: see `source/shared/leonida.h`.
+
 ## Credits and license
 
 - **MihawkGen** neural frame generation, by **Mihawk**: [github.com/mihawk-99/PS5_MihawkGen](https://github.com/mihawk-99/PS5_MihawkGen) (GPL-3.0-or-later; see `third_party/MihawkGen-LICENSE.md`).

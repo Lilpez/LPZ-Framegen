@@ -19,18 +19,56 @@ jogo desligado): o conjunto novo vinha sem o nosso buffer e o PS5 descartava a t
 30; 4 de 30 sessoes da v1.3.x, issue #67). Agora todo registro seguinte acrescenta o MESMO buffer (va ja mapeada) e guarda/
 devolve a entrada da 2a saida como no 1o. +0x64 quantos registros seguintes, +0x68 o formato do ultimo.
 (v1.4.0, XRS) 4o buffer: sem a 2a saida de video, tenta 64 MiB (3o + 4o, o previsto do XRS alterna entre eles); sem
-memoria, so o 3o. +0x38 tamanho alocado (0x4000000 = com o 4o), +0x24 bit 1 = o 4o foi registrado (indice do 3o + 1). Monta com o clang (sintaxe Intel); enderecos absolutos (eboot em 0x400000)."""
-import os, subprocess, tempfile
+memoria, so o 3o. +0x6c how often the game registered its screen. +0x38 tamanho alocado (0x4000000 = com o 4o), +0x24 bit 1 = o 4o foi registrado (indice do 3o + 1). Monta com o clang (sintaxe Intel); enderecos absolutos (eboot em 0x400000)."""
+import os, re, shutil, subprocess, sys, tempfile
 B = 0x400000
 # (0038) a rotina nao tem mais endereco fixo: vive no fim do .eh_frame do juego (shared/ehcave.h, ideia do Kuri - LPZ),
 # fora das cavernas de .text que o VI-Patch usa (0x8F6BC00 era a do "Gyro aim"). Ela so usa enderecos absolutos (movabs)
 # e saltos internos, entao roda em qualquer lugar; a chamada do gancho e montada pelo boot3 com o endereco real.
-STATE = B + 0xE7C6F80          # (v1.2.1) era 0xE7C7F00: outros patches do jogo (VI Patch) guardam dados la; ideia do PR #12/#25
-AUXF = B + 0xE7BBAAC           # (0037) 1 = o jogo abre a 2a saida de video (buffers dela na tabela logo apos os da tela)
-FMT = B + 0xE7BBA94            # formato dos buffers de tela do jogo: 28 SDR (8 bits), 24 HDR (10 bits)
-REG2, ALLOC, MAP, DMSIZE = B + 0x8f678e0, B + 0x8f669f0, B + 0x8f66a10, B + 0x8f66a00
-HOOK = B + 0x851e0d5
-src = f"""
+# the addresses come from shared/game_build.h, one table per game version; cave.h carries one routine for each.
+HERE = os.path.dirname(os.path.abspath(__file__))
+def tables():
+    """{1003: {name: value}, 1002: {...}} from game_build.h"""
+    out, cur = {}, None
+    for line in open(os.path.join(HERE, '../shared/game_build.h'), encoding='utf-8'):
+        m = re.match(r'#(?:el)?if LPZ_GAME == (\d+)', line)
+        if m: cur = out.setdefault(int(m.group(1)), {})
+        elif re.match(r'#(else|endif)', line): cur = None
+        m = re.match(r'#define (GB_\w+)\s+(0x[0-9a-fA-F]+)', line)
+        if m and cur is not None: cur[m.group(1)] = int(m.group(2), 16)
+    return out
+def tool(name):
+    for n in (os.path.join('C:/Program Files/LLVM/bin', name + '.exe'), name, name + '-18'):
+        p = shutil.which(n)
+        if p: return p
+    sys.exit(name + ' not found')
+MMAP = 0x4C505A5F6D6D6170   # placeholder, never called
+def routine(t):
+    STATE = B + t['GB_CAVE_STATE']     # (v1.2.1) era 0xE7C7F00: outros patches do jogo (VI Patch) guardam dados la; ideia do PR #12/#25
+    AUXF = B + t['GB_DISP_AUX']        # (0037) 1 = o jogo abre a 2a saida de video (buffers dela na tabela logo apos os da tela)
+    FMT = B + t['GB_DISP_FMT']         # formato dos buffers de tela do jogo: 28 SDR (8 bits), 24 HDR (10 bits)
+    REG2, ALLOC, MAP, DMSIZE = (B + t['GB_STUB_' + k] for k in ('REG2', 'ALLOC', 'MAP', 'DMSIZE'))
+    # own page for the state of the in-game code (GB_OWN_VA): mmap(OWN, 0x4000, RW, ANON|EXCL|FIXED|PRIVATE, -1, 0); +0x70 = its result.
+    # MMAP is a placeholder: boot3 writes the real address, like the memory functions
+    own = f"""
+movabs rdi, {t['GB_OWN_VA']:#x}
+mov esi, 0x4000
+mov edx, 3
+mov ecx, 0x5012
+mov r8, -1
+xor r9d, r9d
+movabs rax, {MMAP:#x}
+call rax
+movabs rdx, {STATE:#x}
+mov qword ptr [rdx + 0x70], rax
+movabs rcx, {t['GB_OWN_VA']:#x}
+cmp rax, rcx
+jne 4f
+mov qword ptr [rcx], 0
+4:
+mov rax, qword ptr [rdx + 8]
+""" if 'GB_OWN_VA' in t else ''
+    src = f"""
 .intel_syntax noprefix
 push rbp
 mov rbp, rsp
@@ -42,6 +80,7 @@ push r8
 push r9
 sub rsp, 0x20
 movabs rax, {STATE:#x}
+inc dword ptr [rax + 0x6c]
 cmp dword ptr [rax], 2
 je again
 cmp dword ptr [rax], 0
@@ -111,7 +150,7 @@ mov rax, qword ptr [rsp + 8]
 mov qword ptr [rdx + 8], rax
 mov rcx, qword ptr [rsp]
 mov qword ptr [rdx + 0x10], rcx
-addbuf:
+{own}addbuf:
 mov rcx, qword ptr [rbp - 0x20]
 mov r8d, dword ptr [rbp - 0x28]
 mov dword ptr [rdx + 4], r8d
@@ -187,18 +226,23 @@ mov dword ptr [rcx + 0x28], 2
 1:
 ret
 """
-llvm = r'C:/Program Files/LLVM/bin/'
-tmp = tempfile.mkdtemp()
-s, o, b = (os.path.join(tmp, x) for x in ('c.s', 'c.o', 'c.bin'))
-open(s, 'w').write(src)
-subprocess.check_call([llvm + 'clang.exe', '-target', 'x86_64-unknown-none', '-c', s, '-o', o])
-subprocess.check_call([llvm + 'llvm-objcopy.exe', '-O', 'binary', '--only-section=.text', o, b])
-code = open(b, 'rb').read()
-# (0037) sem o jmp REG2 no fim: a rotina chama o registro e volta (ret) para devolver a entrada da 2a saida
-assert len(code) <= 0x300, len(code)   # EH_CAVE3_MAX (v1.4.0: 0x300, o 4o buffer do XRS); o blob comeca em +EH_BLOB_OFF
-assert code[-1] == 0xc3, "a rotina termina em ret"
-with open('cave.h', 'w', newline='\n') as f:
-    f.write('#define CAVE_STATE %#xULL\n#define CAVE_HOOK %#xULL\n' % (STATE, HOOK))
-    f.write('static const uint8_t CAVE_CODE[%d] = {%s};\n' % (len(code), ','.join(str(x) for x in code)))
-    f.write('static const uint8_t CAVE_ORIG[5] = {0xe8, 0x06, 0x98, 0xa4, 0x00};\n')
-print(len(code), 'bytes')
+    with tempfile.TemporaryDirectory() as tmp:
+        s, o, b = (os.path.join(tmp, x) for x in ('c.s', 'c.o', 'c.bin'))
+        open(s, 'w').write(src)
+        subprocess.check_call([tool('clang'), '-target', 'x86_64-unknown-none', '-c', s, '-o', o])
+        subprocess.check_call([tool('llvm-objcopy'), '-O', 'binary', '--only-section=.text', o, b])
+        code = open(b, 'rb').read()
+    # (0037) sem o jmp REG2 no fim: a rotina chama o registro e volta (ret) para devolver a entrada da 2a saida
+    assert len(code) <= 0x300, len(code)   # EH_CAVE3_MAX (v1.4.0: 0x300, o 4o buffer do XRS); o blob comeca em +EH_BLOB_OFF
+    assert code[-1] == 0xc3, "a rotina termina em ret"
+    return code
+if __name__ == '__main__':
+    T = tables()
+    with open(os.path.join(HERE, 'cave.h'), 'w', newline='\n') as f:
+        f.write('/* generated by mkcave3.py from ../shared/game_build.h */\n#include "../shared/game_build.h"\n'
+                '#define CAVE_MMAP %#xULL\n' % MMAP + '#define CAVE_STATE (0x400000ULL + GB_CAVE_STATE)\n#define CAVE_HOOK (0x400000ULL + GB_REG_HOOK)\n')
+        for i, (v, t) in enumerate(sorted(T.items())):
+            code = routine(t); print(v, len(code), 'bytes')
+            f.write('#%s LPZ_GAME == %d\n' % ('elif' if i else 'if', v))
+            f.write('static const uint8_t CAVE_CODE[%d] = {%s};\n' % (len(code), ','.join(str(x) for x in code)))
+        f.write('#endif\nstatic const uint8_t CAVE_ORIG[5] = GB_REG_ORIG;\n')

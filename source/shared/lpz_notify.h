@@ -22,6 +22,6 @@ static void lpz_notify(const char *msg) {
   }
   FILE *l = fopen("/data/lpz/LPZ_LOG.txt", "a");
   if (l) { char k[16]; if (!kern_sent) snprintf(k, sizeof k, "-"); else snprintf(k, sizeof k, "%#x", (unsigned)rc_kern);
-           fprintf(l, "notificacao: \"%s\" json rc=%#x kernel rc=%s (fw %x.%02x)\n", msg, (unsigned)rc_json, k,
+           fprintf(l, "notification: \"%s\" json rc=%#x kernel rc=%s (fw %x.%02x)\n", msg, (unsigned)rc_json, k,
                    (fw >> 24) & 0xff, (fw >> 16) & 0xff); fclose(l); }
 }

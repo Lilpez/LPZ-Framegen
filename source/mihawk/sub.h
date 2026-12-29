@@ -1,4 +1,4 @@
-/* (50) GANCHO DO ENVIO DE LISTAS (sceAgcDriverSubmitDcb do jogo, GOT 0xa3eb480).
+/* (50) GANCHO DO ENVIO DE LISTAS (sceAgcDriverSubmitDcb do jogo, GOT GB_GOT_SUBMIT).
  * Codigo (sub.c) e dados vivem no fim da area de passagem (stg + MH_SUB_OFF), que o injetor torna executavel.
  * Fase 1 (diagnostico): cada lista que o jogo envia e percorrida (com as sub-listas chamadas por IB) procurando
  *   - descritores de imagem dos vetores do jogo (quem LE os vetores no quadro);
@@ -9,9 +9,9 @@
 #define MH_SUB_OFF   0xF0000ULL            /* stg + 0xF0000: codigo (ate 0x6000) e depois os dados */
 #define MH_SUB_DATA  0xF6000ULL
 #define MH_STG_XFER  0xF0000ULL            /* o que sobra para as copias do injetor */
-#define MH_SUBMIT_GOT (0x400000ULL + 0xa3eb480)   /* sceAgcDriverSubmitDcb (NID UglJIZjGssM) */
-#define MH_ACB_GOT    (0x400000ULL + 0xa3eb488)   /* sceAgcDriverSubmitAcb (NID gSRnr79F8tQ) */
-#define MH_SHR_GOT    (0x400000ULL + 0xa3eb568)   /* (52) sceAgcCbSetShRegisterRangeDirect(cb, reg, valores, n): o motor grava os registradores por aqui */
+#define MH_SUBMIT_GOT (0x400000ULL + GB_GOT_SUBMIT)   /* sceAgcDriverSubmitDcb (NID UglJIZjGssM) */
+#define MH_ACB_GOT    (0x400000ULL + GB_GOT_ACB)   /* sceAgcDriverSubmitAcb (NID gSRnr79F8tQ) */
+#define MH_SHR_GOT    (0x400000ULL + GB_GOT_SHR)   /* (52) sceAgcCbSetShRegisterRangeDirect(cb, reg, valores, n): o motor grava os registradores por aqui */
 #define SUB_RING 64
 #define SUB_MARK 8
 struct sub_ent {

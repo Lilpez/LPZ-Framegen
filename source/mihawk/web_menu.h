@@ -111,6 +111,10 @@ static void web_serve(int s) {
   req[n] = 0;
   static char body[16384]; size_t bl = 0; const char *ct = "application/json";
   if (!strncmp(req, "GET / ", 6) || !strncmp(req, "GET /? ", 7)) { ct = "text/html; charset=utf-8"; bl = sizeof WEB_HTML - 1; memcpy(body, WEB_HTML, bl); }
+  else if (!strncmp(req, "GET /log ", 9) || !strncmp(req, "GET /log_prev ", 14)) {   /* the end of the log, to read or copy without FTP */
+    FILE *lf = fopen(req[8] == '_' ? "/data/lpz/LPZ_LOG_prev.txt" : "/data/lpz/LPZ_LOG.txt", "r"); ct = "text/plain; charset=utf-8"; bl = 0;
+    if (lf) { fseek(lf, 0, SEEK_END); long sz = ftell(lf), max = (long)sizeof body - 1; fseek(lf, sz > max ? sz - max : 0, SEEK_SET); bl = fread(body, 1, (size_t)max, lf); fclose(lf); }
+  }
   else if (!strncmp(req, "GET /state?", 11) || !strncmp(req, "POST /act?", 10)) {
     web_before();
     int p = w_arg(req, "p=") == 1 ? 1 : 0, sl = w_arg(req, "s="); if (sl < 0 || sl >= (p ? NADV : NMAIN)) sl = 0;

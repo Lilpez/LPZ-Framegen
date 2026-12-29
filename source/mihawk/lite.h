@@ -90,19 +90,19 @@ static int lt_mem_check(const struct lp_pass *P, uint32_t n, int m) {
           if (o > ilu) ilu = o; } }
       if (ilu < 0) continue;
       if ((i == 62 || i == 63) && iw && ifu > lu[r]) continue;
-      snprintf(g_lt_why, sizeof g_lt_why, "lista %d: area livre ocupada no pipe do XRS: imagem %u (passes %d..%d) x Lite %d (%d..%d)", m, i, ifu, ilu, r, fu[r], lu[r]); return 0; } }
+      snprintf(g_lt_why, sizeof g_lt_why, "list %d: free area in use in the XRS pipe: image %u (passes %d..%d) x Lite %d (%d..%d)", m, i, ifu, ilu, r, fu[r], lu[r]); return 0; } }
   for (int r = 0; r < LI_N; r++) for (int q = r + 1; q < LI_N; q++) {
     if (!(LT_IMG[r].off < LT_IMG[q].off + LT_IMG[q].size && LT_IMG[q].off < LT_IMG[r].off + LT_IMG[r].size)) continue;
-    if (r == LI_LRG || q == LI_LRG || r == LI_CZB || q == LI_CZB || r == LI_HOLD || q == LI_HOLD) { snprintf(g_lt_why, sizeof g_lt_why, "imagens persistentes do Lite sobrepostas (%d, %d)", r, q); return 0; }
+    if (r == LI_LRG || q == LI_LRG || r == LI_CZB || q == LI_CZB || r == LI_HOLD || q == LI_HOLD) { snprintf(g_lt_why, sizeof g_lt_why, "persistent Lite images overlap (%d, %d)", r, q); return 0; }
     if (lu[r] < 0 || lu[q] < 0) continue;
     int a = fu[r] < fu[q] ? r : q, b = a == r ? q : r;
-    if (!(lu[a] < fu[b]) || !fw[b]) { snprintf(g_lt_why, sizeof g_lt_why, "lista %d: imagens do Lite %d (%d..%d) e %d (%d..%d) se cruzam", m, a, fu[a], lu[a], b, fu[b], lu[b]); return 0; } }
+    if (!(lu[a] < fu[b]) || !fw[b]) { snprintf(g_lt_why, sizeof g_lt_why, "list %d: Lite images %d (%d..%d) and %d (%d..%d) overlap", m, a, fu[a], lu[a], b, fu[b], lu[b]); return 0; } }
   return 1;
 }
 static int lt_build(void) {
   g_lt_ok = 0;
-  if (!g_bc_ok || EXB.nkernels != EX_KW_N + 4) return lt_fail("sem o pipe EXB");
-  if (EXB.nimages + LI_N > 128) return lt_fail("imagens demais");
+  if (!g_bc_ok || EXB.nkernels != EX_KW_N + 4) return lt_fail("no EXB pipe");
+  if (EXB.nimages + LI_N > 128) return lt_fail("too many images");
   /* the passes the Lite reads from: gmont lean, hudd (-> hudm), the EXT buffer; (TEST86-LITE) pan (Lite position), rg_lab, gdec, gmont full */
   int igl = -1, igf = -1, ipan = -1, ilab = -1, igd = -1, r_hudm = -1;
   for (uint32_t i = 0; i < EXB.npasses; i++) { const struct lp_pass *p = &EXB.passes[i]; if (p->mode != 10) continue;
@@ -111,20 +111,20 @@ static int lt_build(void) {
     if (p->k == 28) ipan = (int)i;
     if (p->k == 39) ilab = (int)i;
     if (p->k == 40) igd = (int)i; }
-  if (igl < 0 || igf != igl - 1) return lt_fail("gmont leve nao achado");
-  if (ipan < 0 || ilab < ipan || igd != ilab + 1 || EXB.passes[igd + 1].k != 30 || igf != igd + 2) return lt_fail("ordem pan/rg_lab/gdec/decb/gmont mudou");
+  if (igl < 0 || igf != igl - 1) return lt_fail("light gmont not found");
+  if (ipan < 0 || ilab < ipan || igd != ilab + 1 || EXB.passes[igd + 1].k != 30 || igf != igd + 2) return lt_fail("order pan/rg_lab/gdec/decb/gmont changed");
   const struct lp_pass *gl = &EXB.passes[igl], *gd = &EXB.passes[igd];
   const int16_t r_ext = gl->ref[6], r_hudd = gl->ref[9], r_rg = gl->ref[12], r_dm = gl->ref[15];
-  if (gd->nbind != 16 || memcmp(gd->type, "PTTTTTBBITTTBBBI", 16) || gd->ref[6] != r_ext || gd->ref[13] != 62 || gd->ref[14] != 63 || gd->ref[15] != r_dm || r_rg != 58) return lt_fail("gdec mudou");
-  if (EXB.images[r_dm].w != 960 || EXB.images[r_dm].h != 540 || EXB.images[r_dm].fmt != 71) return lt_fail("DM mudou");
+  if (gd->nbind != 16 || memcmp(gd->type, "PTTTTTBBITTTBBBI", 16) || gd->ref[6] != r_ext || gd->ref[13] != 62 || gd->ref[14] != 63 || gd->ref[15] != r_dm || r_rg != 58) return lt_fail("gdec changed");
+  if (EXB.images[r_dm].w != 960 || EXB.images[r_dm].h != 540 || EXB.images[r_dm].fmt != 71) return lt_fail("DM changed");
   for (uint32_t i = 0; i < EXB.npasses; i++) { const struct lp_pass *p = &EXB.passes[i];   /* vg_sync_hudd: hudm -> hudd */
     if (p->mode == 10 && p->k == 25 && p->nbind == 3 && !memcmp(p->type, "TBI", 3) && p->ref[2] == r_hudd && p->ref[0] >= 0) r_hudm = p->ref[0]; }
-  if (r_hudm < 0 || EXB.images[r_hudm].w != 240 || EXB.images[r_hudm].h != 135 || EXB.images[r_hudd].w != 240) return lt_fail("hudm/hudd mudaram");
-  if (EXB.images[r_ext].w != 64 || EXB.images[r_ext].fmt != 22) return lt_fail("EXT mudou");
+  if (r_hudm < 0 || EXB.images[r_hudm].w != 240 || EXB.images[r_hudm].h != 135 || EXB.images[r_hudd].w != 240) return lt_fail("hudm/hudd changed");
+  if (EXB.images[r_ext].w != 64 || EXB.images[r_ext].fmt != 22) return lt_fail("EXT changed");
   for (int r = 0; r < LI_N; r++) {   /* inside the 3 dead areas */
     uint32_t a = LT_IMG[r].off, b = a + LT_IMG[r].size;
     int in = (a >= 0x1690000 && b <= 0x24e0000) || (a >= 0x1000000 && b <= 0x1650000) || (a >= 0x4670000 && b <= 0x4cb0000);
-    if (!in) return lt_fail("imagem fora das areas mortas"); }
+    if (!in) return lt_fail("image outside the dead areas"); }
   g_lt_img0 = (int)EXB.nimages;
   memcpy(g_bci + g_lt_img0, LT_IMG, sizeof LT_IMG);
   for (int k = 0; k < LT_NK; k++) { g_bck[LT_K0 + k] = LT_KERNELS[k]; g_bck[LT_K0 + k].off += XC_OFF + XC_LT; }
@@ -179,7 +179,7 @@ static int lt_build(void) {
   D[0].push[5] = 0;                       /* lt_dmw: full barrier before gmont (DM.z, EXT 103) */
   R[0].push[5] = 0;
   #undef LI
-  if (EXB.npasses + (uint32_t)(nl + nm + nd + nr) > 256) return lt_fail("passes demais");
+  if (EXB.npasses + (uint32_t)(nl + nm + nd + nr) > 256) return lt_fail("too many passes");
   /* order: ... pan, [Lite], lpz_clear, flow chain, rg_cam, rg_mov, rg_lab, [mask, lt_gdec_tm], gdec, decb, [lt_dmw], gmont full, gmont lean, [lt_rst], icons ...
    * lite 0 drops every k >= LT_K0 (= the TEST81 list); lite 1 keeps the same passes as TEST85 in the same order (nothing it keeps
    * lies between pan and gmont lean) */
@@ -193,7 +193,7 @@ static int lt_build(void) {
   if (!lt_mem_check(np, n, 1) || !lt_mem_check(np, n, 3) || !lt_mem_check(np, n, 5) || !lt_mem_check(np, n, 7)) { g_lt_ok = 0; return 0; }
   memcpy(g_bcp, np, n * sizeof *np);
   EXB.npasses = n; EXB.nkernels = LT2_K0 + LT2_NK; EXB.nimages = (uint32_t)g_lt_img0 + LI_N;
-  g_lt_ok = 1; snprintf(g_lt_why, sizeof g_lt_why, "ok: %d passes do Lite depois do pan (passe %d), %d da mascara + gdec por blocos, kernels em %#x e %#x, %d imagens nas areas mortas (%u passes)",
+  g_lt_ok = 1; snprintf(g_lt_why, sizeof g_lt_why, "ok: %d Lite passes after the pan (pass %d), %d of the mask + gdec by blocks, kernels at %#x and %#x, %d images in the dead areas (%u passes)",
                         nl, ipan, nm + nd + nr, XC_OFF + XC_LT, XC2_OFF, LI_N, n);
   return 1;
 }
@@ -206,7 +206,7 @@ static void lt_enter(pid_t pid, FILE *f, int m) {
   if (m & 2) { static uint8_t z[0x10000]; int ok = 1;
     ok &= upload(pid, lp_img_addr(g_lt_img0 + LI_CZB), z, 0x10000, f, 0) == 0;
     for (uint32_t o = 0; o < 0xc0000; o += sizeof z) ok &= upload(pid, lp_img_addr(g_lt_img0 + LI_HOLD) + o, z, sizeof z, f, 0) == 0;
-    if (!ok) fprintf(f, "XRS Lite + XRS: zerar semente/seguro falhou\n"); }
+    if (!ok) fprintf(f, "XRS Lite + XRS: clearing seed/safe failed\n"); }
 }
 static const char *lt_name(uint32_t k) { return k >= LT2_K0 ? LT2_NAMES[k - LT2_K0] : LT_NAMES[k - LT_K0]; }   /* (TEST86-LITE) */
 /* (TEST84-LITE) once per enable: every Lite pass with what the GPU gets (groups, threads, LDS, VGPR, wave), so a console run
@@ -215,45 +215,45 @@ static void lt_log_passes(FILE *f, int t) {
   static int done; if ((done & (1 << g_lite_on)) || !g_lt_ok) return; done |= 1 << g_lite_on;   /* (TEST86-LITE) once per list kind */
   for (uint32_t i = 0; i < EXB.npasses; i++) { const struct lp_pass *p = &EXB.passes[i]; if (p->mode != 10 || p->k < LT_K0) continue;
     const struct lp_kernel *k = &EXB.kernels[p->k];
-    fprintf(f, "t=%d XRS Lite: passe %u kernel %s (k%u em %#x) grupos %u x %u threads %u lds %u vgpr %u rsrc %#x/%#x\n", t, i, lt_name(p->k), p->k, k->off,
+    fprintf(f, "t=%d XRS Lite: pass %u kernel %s (k%u at %#x) groups %u x %u threads %u lds %u vgpr %u rsrc %#x/%#x\n", t, i, lt_name(p->k), p->k, k->off,
             p->gx, p->gy, k->lx * k->ly * k->lz, ((k->rsrc2 >> 15) & 0x1ffu) * 512u, ((k->rsrc1 & 63u) + 1u) * 8u, k->rsrc1, k->rsrc2); }
 }
 /* (TEST84-LITE) camera source of the Lite (lt_cj header, LRG[0..27]): every 5 s while the Lite runs */
 static void lt_log_camera(pid_t pid, FILE *f, int t) {
   static uint32_t pv[28]; uint32_t h[28];
   if (!g_lt_ok || kernel_proc_copyout(pid, lp_img_addr(g_lt_img0 + LI_LRG), h, sizeof h)) return;
-  if (h[27] != 0x4C54434Au) { fprintf(f, "t=%d XRS Lite camera: lt_cj ainda nao rodou\n", t); return; }
+  if (h[27] != 0x4C54434Au) { fprintf(f, "t=%d XRS Lite camera: lt_cj has not run yet\n", t); return; }
   uint32_t nl = h[19] - pv[19], ok = h[23] - pv[23], no = h[22] - pv[22];
   float T[3]; memcpy(T, &h[9], sizeof T);
-  fprintf(f, "t=%d XRS Lite camera: %s | %u listas: jogo %u (par0 %u par1 %u par2 %u), vetores do jogo %u | ultima: par %d pontos %u/%u (pares %u %u %u) T %.3g %.3g %.3g | anel %u, %u cameras novas\n",
-          t, h[12] == 0x434A4F4Bu ? "jogo" : "vetores do jogo (sem camera valida)", nl, ok, h[24] - pv[24], h[25] - pv[25], h[26] - pv[26], no,
+  fprintf(f, "t=%d XRS Lite camera: %s | %u lists: game %u (par0 %u par1 %u par2 %u), game vectors %u | last: par %d points %u/%u (pairs %u %u %u) T %.3g %.3g %.3g | ring %u, %u new cameras\n",
+          t, h[12] == 0x434A4F4Bu ? "game" : "game vectors (no valid camera)", nl, ok, h[24] - pv[24], h[25] - pv[25], h[26] - pv[26], no,
           (int)h[13], h[14], h[15], h[16], h[17], h[18], T[0], T[1], T[2], h[20], h[21] - pv[21]);
   memcpy(pv, h, sizeof pv);
 }
 /* extra code block (icons + gmont variants + bench capture + Lite) at XC_OFF; the XRS pipes (EXB and the combo EXL) need it */
 /* (TEST82) every kernel that lives in the block must start on real code (TEST81-LITE sent zeros and the 16-byte check passed) */
 static int xc_check(char *why, size_t n) {
-  if (g_xc_nhi != sizeof IC_HIPATCH / 4 + LT_NHIPATCH) { snprintf(why, n, "bloco sem os patches (%u)", g_xc_nhi); return 0; }
+  if (g_xc_nhi != sizeof IC_HIPATCH / 4 + LT_NHIPATCH) { snprintf(why, n, "block without the patches (%u)", g_xc_nhi); return 0; }
   for (uint32_t k = 0; k < EXB.nkernels; k++) { uint32_t o = EXB.kernels[k].off;
     if (o < XC_OFF || o >= XC_OFF + XC_LEN) continue;
     const uint32_t *w = (const uint32_t *)(g_xc + (o - XC_OFF)); int z = 1; for (int q = 0; q < 8; q++) if (w[q]) z = 0;
-    if (z || o + 64 > XC_OFF + XC_LEN) { snprintf(why, n, "kernel %u em %#x sem codigo", k, o); return 0; } }
-  if (memcmp(g_xc, IC_CODE, sizeof IC_CODE) || memcmp(g_xc + XC_LT, LT_CODE, sizeof LT_CODE)) { snprintf(why, n, "bloco diferente do IC/LT"); return 0; }
+    if (z || o + 64 > XC_OFF + XC_LEN) { snprintf(why, n, "kernel %u at %#x without code", k, o); return 0; } }
+  if (memcmp(g_xc, IC_CODE, sizeof IC_CODE) || memcmp(g_xc + XC_LT, LT_CODE, sizeof LT_CODE)) { snprintf(why, n, "block differs from IC/LT"); return 0; }
   for (uint32_t k = LT2_K0; k < EXB.nkernels && k < LT2_K0 + LT2_NK; k++) { uint32_t o = EXB.kernels[k].off;   /* (TEST86-LITE) second block; (TEST90 WP1) only the Lite's: the kernels "2" after them live in block 3 (final.h) */
-    if (o < XC2_OFF || o + 64 > XC2_OFF + XC2_LEN) { snprintf(why, n, "kernel %u fora do bloco 2", k); return 0; } }
-  if (XC2_OFF + XC2_LEN > 0x140000u || XC2_OFF < MH_OFF_DBL + 2 * MH_DBL_SLOT) { snprintf(why, n, "bloco 2 sem espaco"); return 0; }
+    if (o < XC2_OFF || o + 64 > XC2_OFF + XC2_LEN) { snprintf(why, n, "kernel %u outside block 2", k); return 0; } }
+  if (XC2_OFF + XC2_LEN > 0x140000u || XC2_OFF < MH_OFF_DBL + 2 * MH_DBL_SLOT) { snprintf(why, n, "no room for block 2"); return 0; }
   return 1;
 }
 static int xc_upload(pid_t pid, FILE *f) {
   if (!g_ic_ok) return 1;
-  char why[96]; if (!xc_check(why, sizeof why)) { fprintf(f, "codigo extra: RECUSADO (%s)\n", why); return 0; }
+  char why[96]; if (!xc_check(why, sizeof why)) { fprintf(f, "extra code: REFUSED (%s)\n", why); return 0; }
   static unsigned char c[XC_LEN], rb[XC_LEN]; memcpy(c, g_xc, XC_LEN); uint32_t hi = (uint32_t)(g_va >> 32);
   for (uint32_t j = 0; j < g_xc_nhi; j++) { uint32_t *w = (uint32_t *)c + g_xc_hi[j]; *w = (*w & 0xffff0000u) | (hi & 0xffffu); }
-  if (upload(pid, g_va + XC_OFF, c, XC_LEN, f, "codigo extra") != 0) return 0;
-  if (kernel_proc_copyout(pid, g_va + XC_OFF, rb, XC_LEN) || memcmp(rb, c, XC_LEN)) { fprintf(f, "codigo extra: conferencia falhou\n"); return 0; }   /* whole block read back */
+  if (upload(pid, g_va + XC_OFF, c, XC_LEN, f, "extra code") != 0) return 0;
+  if (kernel_proc_copyout(pid, g_va + XC_OFF, rb, XC_LEN) || memcmp(rb, c, XC_LEN)) { fprintf(f, "extra code: check failed\n"); return 0; }   /* whole block read back */
   { static unsigned char c2[XC2_LEN], rb2[XC2_LEN]; memcpy(c2, LT2_CODE, XC2_LEN);   /* (TEST86-LITE) block 2: mask + gdec by blocks */
     for (uint32_t j = 0; j < LT2_NHIPATCH; j++) { uint32_t *w = (uint32_t *)c2 + LT2_HIPATCH[j]; *w = (*w & 0xffff0000u) | (hi & 0xffffu); }
-    if (upload(pid, g_va + XC2_OFF, c2, XC2_LEN, f, "codigo extra 2") != 0) return 0;
-    if (kernel_proc_copyout(pid, g_va + XC2_OFF, rb2, XC2_LEN) || memcmp(rb2, c2, XC2_LEN)) { fprintf(f, "codigo extra 2: conferencia falhou\n"); return 0; } }
+    if (upload(pid, g_va + XC2_OFF, c2, XC2_LEN, f, "extra code 2") != 0) return 0;
+    if (kernel_proc_copyout(pid, g_va + XC2_OFF, rb2, XC2_LEN) || memcmp(rb2, c2, XC2_LEN)) { fprintf(f, "extra code 2: check failed\n"); return 0; } }
   return 1;
 }

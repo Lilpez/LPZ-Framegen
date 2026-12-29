@@ -339,10 +339,13 @@ static const struct brow *big_rows(int *n) {
 /* (RC6) options that only work at 4K output: at native 1080p/1440p grey and skipped (the host also ignores their tune keys) */
 static int xrs_4k_only(void) { return g_set.modo == 8; }   /* (RC9) XRS picked: output fixed at 4K */
 static int nat4k(int id) { return g_native && (id == B_CUT || id == B_FLX || id == B_FLX2 || id == B_SOL || id == B_MAP60); }
-static int big_selectable(const struct brow *r) { return r->kind != V13_SEC && r->kind != V13_CRUMB && !nat4k(r->id) && !(r->id == B_OUT && xrs_4k_only()); }
+/* no known address in this game version (shared/game_build.h): the row stays, grey, with the game's own value */
+static int ver_off(int id) { return (id == B_OUT && !GB_HAS_SMALL_OUTPUT) || (id == B_VIG && !GB_HAS_VIGNETTE) || (id == B_FOV && !GB_HAS_FOV); }
+static int big_selectable(const struct brow *r) { return r->kind != V13_SEC && r->kind != V13_CRUMB && !nat4k(r->id) && !ver_off(r->id) && !(r->id == B_OUT && xrs_4k_only()); }
 /* Value of each row (static storage: valid until the next build of the list); dim = no setting or cannot change now. */
 static void big_value(int id, const char **val, const char **extra, int *dim) {
   static char b[8][32]; static int k; char *s = b[k++ & 7]; *extra = 0; *dim = 0; int t = btk_find(id);
+  if (ver_off(id)) { *val = id == B_OUT ? "4K" : id == B_VIG ? "On" : "100%"; *extra = "not on " GB_NAME; *dim = 1; return; }
   if (nat4k(id)) { *val = "Off"; *extra = "4K only"; *dim = 1; return; }
   if (t >= 0) { *val = BTK[t].nm[btk_idx(t)]; if (id == B_FOV) *extra = btk_val(t) > 100 ? "wider" : 0;
     if (id == B_FLX && !lossless_ready()) *extra = "no Lossless pack";   /* (RC13) */
@@ -516,7 +519,7 @@ static void big_close(void) { if (g_big) { g_big = 0; g_bdirty = 1; } g_pk_out =
 /* Changes the value of row id (d = +1/-1). Returns 1 if something in the game changed (apply_live). */
 static int big_change(int id, int d, uint32_t pressed) {
   int t = btk_find(id); g_msg[0] = 0;
-  if (nat4k(id)) return 0;
+  if (nat4k(id) || ver_off(id)) return 0;
   if (id == B_FLX) {   /* (RC13) Optical flow = engine: Lossless switches to the Lossless + Guard engine, Off back to XRS Sync; applied at once */
     if (g_set.fg && g_set.modo == 6) { big_eng_apply(8); return 1; }
     if (!lossless_ready()) { snprintf(g_msg, sizeof g_msg, "  Lossless: no lossless.pack for this output"); return 0; }

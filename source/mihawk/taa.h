@@ -9,10 +9,10 @@
  * imagem em obj -> +8 -> +0x28 -> +0x18. Nenhum codigo foi copiado: so enderecos e deslocamentos. */
 #pragma once
 #include <stdint.h>
-#define TAA_ACTIVE   (0x400000ULL + 0xb3d2138ULL)             /* ponteiro para o upscaler ativo */
-#define TAA_VT       (0x400000ULL + 0xa34c4e0ULL)             /* vtable do upscaler (o que a build 01.002.001 usa) */
+#define TAA_ACTIVE   (0x400000ULL + GB_TAA_ACTIVE)             /* ponteiro para o upscaler ativo */
+#define TAA_VT       (0x400000ULL + GB_TAA_VT)             /* vtable do upscaler (o que a build 01.002.001 usa) */
 #define TAA_VT_SLOT  (TAA_VT + 13ULL * 8ULL)                  /* posicao 13 = apply */
-#define TAA_ORIG     (0x400000ULL + 0x62eae60ULL)             /* o apply original */
+#define TAA_ORIG     (0x400000ULL + GB_TAA_APPLY)             /* o apply original */
 #define MH_TAA_DATA  0xFA000ULL                               /* stg + 0xFA000: struct taa_area (depois dos dados do sub.h) */
 #define TAA_MAGIC    0x3141415441545A4CULL                    /* "LZTATAA1" */
 #define TAA_NCAP 16                                           /* quadros seguidos por captura */
@@ -44,4 +44,4 @@ struct taa_area {
   struct taa_lut lut[TAA_NLUT];
   struct taa_rec rec[TAA_NREC];
 };
-_Static_assert(MH_TAA_DATA + sizeof(struct taa_area) <= 0x100000ULL, "area do taa grande demais");
+_Static_assert(MH_TAA_DATA + sizeof(struct taa_area) <= 0x100000ULL, "taa area too big");

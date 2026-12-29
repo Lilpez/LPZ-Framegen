@@ -24,11 +24,15 @@
  * As imagens precisam do XRS gerando com o combo e o Lite desligados (as areas livres sao deles); sem isso sai so o log.
  * Arquivos: /data/lpz/taa<N>.txt (log), taa<N>_rec.bin (registros crus), taa<N>_f<kk>.bin (um slot por quadro). */
 #include "taa.h"
+#if LPZ_GAME == 1003
+#include "taa_bin_1003.h"
+#else
 #include "taa_bin.h"
+#endif
 #include "taa_off.h"
 #include "../lsfg/taa_k.h"
-_Static_assert(MH_SUB_DATA + sizeof(struct sub_area) <= MH_TAA_DATA, "taa: area em cima dos dados do sub");
-_Static_assert(sizeof TAA_BLOB + 64 + sizeof SUB + 64 + ((sizeof BLOB + 63) & ~63ULL) <= PAD_END - PAD_VA, "taa: sem espaco no enchimento junto do sub");
+_Static_assert(MH_SUB_DATA + sizeof(struct sub_area) <= MH_TAA_DATA, "taa: area on top of the sub data");
+_Static_assert(sizeof TAA_BLOB + 64 + sizeof SUB + 64 + ((sizeof BLOB + 63) & ~63ULL) <= PAD_END - PAD_VA, "taa: no room in the padding next to sub");
 #define TAA_MISC   0x10000u    /* inicio da area livre 0: controle, marca, codigo, tabelas, listas */
 #define TAA_O_CTL  0x0000u
 #define TAA_O_MARK 0x1000u
@@ -36,7 +40,7 @@ _Static_assert(sizeof TAA_BLOB + 64 + sizeof SUB + 64 + ((sizeof BLOB + 63) & ~6
 #define TAA_O_TBL  0x3000u
 #define TAA_TBL_SZ 0x200u
 #define TAA_O_LIST 0x5000u
-_Static_assert(TAA_O_CODE + sizeof TC_CODE <= TAA_O_TBL && TAA_O_TBL + TAA_NCAP * TAA_TBL_SZ <= TAA_O_LIST && TAA_O_LIST + 2 * TAA_NCAP * TAA_LIST_SLOT <= TAA_MISC, "taa: area propria");
+_Static_assert(TAA_O_CODE + sizeof TC_CODE <= TAA_O_TBL && TAA_O_TBL + TAA_NCAP * TAA_TBL_SZ <= TAA_O_LIST && TAA_O_LIST + 2 * TAA_NCAP * TAA_LIST_SLOT <= TAA_MISC, "taa: own area");
 static int g_taa_key, g_taa_n, g_taa_in; static uint64_t g_taa_code;
 
 static int taa_rd(pid_t pid, uint64_t a, void *o, size_t n) {
@@ -62,15 +66,15 @@ static int taa_desc_ok(pid_t pid, const uint32_t d[8], int cal) {
 static uint64_t taa_code_place(pid_t pid, FILE *f) {
   static uint8_t pad[0x3200]; uint64_t p0 = (PAD_VA + sizeof BLOB + 63) & ~63ULL, n = PAD_END - p0, code = 0;
   if (n > sizeof pad) n = sizeof pad;
-  if (kernel_proc_copyout(pid, (intptr_t)p0, pad, n)) { fprintf(f, "taa: leitura do enchimento falhou\n"); return 0; }
+  if (kernel_proc_copyout(pid, (intptr_t)p0, pad, n)) { fprintf(f, "taa: reading the padding failed\n"); return 0; }
   for (uint64_t o = 0; o + sizeof TAA_BLOB + 64 <= n && !code; o += 64) {   /* do INICIO (o sub.c ocupa a partir do fim) */
-    if (!memcmp(pad + o + 32, TAA_BLOB, sizeof TAA_BLOB)) { fprintf(f, "taa: rotina ja estava em %#lx\n", p0 + o + 32); return p0 + o + 32; }
+    if (!memcmp(pad + o + 32, TAA_BLOB, sizeof TAA_BLOB)) { fprintf(f, "taa: routine was already at %#lx\n", p0 + o + 32); return p0 + o + 32; }
     uint64_t k = 0; while (k < sizeof TAA_BLOB + 64 && !pad[o + k]) k++;
     if (k == sizeof TAA_BLOB + 64) code = p0 + o + 32; }
-  if (!code) { fprintf(f, "taa: sem vaga zerada de %u bytes no enchimento %#lx..%#lx: nada instalado\n", (unsigned)sizeof TAA_BLOB + 64, p0, p0 + n); return 0; }
+  if (!code) { fprintf(f, "taa: no zeroed slot of %u bytes in the padding %#lx..%#lx: nothing installed\n", (unsigned)sizeof TAA_BLOB + 64, p0, p0 + n); return 0; }
   static uint8_t chk[sizeof TAA_BLOB]; int wr = write_code(pid, (intptr_t)code, TAA_BLOB, sizeof TAA_BLOB);
-  if (wr || kernel_proc_copyout(pid, (intptr_t)code, chk, sizeof chk) || memcmp(chk, TAA_BLOB, sizeof chk)) { fprintf(f, "taa: rotina nao gravada (rc=%d): nada instalado\n", wr); return 0; }
-  fprintf(f, "taa: rotina de %u bytes gravada em %#lx (enchimento do segmento RO)\n", (unsigned)sizeof TAA_BLOB, code);
+  if (wr || kernel_proc_copyout(pid, (intptr_t)code, chk, sizeof chk) || memcmp(chk, TAA_BLOB, sizeof chk)) { fprintf(f, "taa: routine not written (rc=%d): nothing installed\n", wr); return 0; }
+  fprintf(f, "taa: routine of %u bytes written at %#lx (padding of the RO segment)\n", (unsigned)sizeof TAA_BLOB, code);
   return code;
 }
 static void taa_uninstall(pid_t pid, FILE *f) {
@@ -80,7 +84,7 @@ static void taa_uninstall(pid_t pid, FILE *f) {
   kernel_proc_copyout(pid, (intptr_t)TAA_VT_SLOT, &cur, 8);
   if (cur == g_taa_code + TAA_APPLY_OFF) { rc = write_code(pid, (intptr_t)TAA_VT_SLOT, &orig, 8); kernel_proc_copyout(pid, (intptr_t)TAA_VT_SLOT, &cur, 8); }
   g_taa_in = 0;
-  fprintf(f, "taa: posicao 13 devolvida rc=%d (agora %#lx, original %#lx)%s\n", rc, cur, (uint64_t)TAA_ORIG, cur == TAA_ORIG ? "" : " - NAO VOLTOU");
+  fprintf(f, "taa: slot 13 given back rc=%d (now %#lx, original %#lx)%s\n", rc, cur, (uint64_t)TAA_ORIG, cur == TAA_ORIG ? "" : " - DID NOT GO BACK");
   kernel_proc_copyin(pid, &z, (intptr_t)(MH_STATE_ADDR + __builtin_offsetof(struct mh_state, taa_arm)), 4);
   usleep(100000);   /* uma chamada em curso termina (a rotina fica no enchimento; o original e chamado por endereco fixo) */
 }
@@ -89,7 +93,7 @@ static int taa_install(pid_t pid, FILE *f) {
   kernel_proc_copyout(pid, (intptr_t)TAA_ACTIVE, &act, 8); kernel_proc_copyout(pid, (intptr_t)TAA_VT_SLOT, &cur, 8);
   if (act >= 0x10000ULL && vm_covers(pid, act, 0x200) == 1) kernel_proc_copyout(pid, (intptr_t)act, &vp, 8);
   if (vp != TAA_VT || cur != TAA_ORIG) {
-    fprintf(f, "taa: NAO instalado: upscaler ativo %#lx com vtable %#lx (esperada %#lx), posicao 13 = %#lx (esperado %#lx) - outra versao do jogo, outro upscaler ou outro patch\n",
+    fprintf(f, "taa: NOT installed: active upscaler %#lx with vtable %#lx (expected %#lx), slot 13 = %#lx (expected %#lx) - another game version, another upscaler or another patch\n",
             act, vp, (uint64_t)TAA_VT, cur, (uint64_t)TAA_ORIG); return 0; }
   if (!g_taa_code) g_taa_code = taa_code_place(pid, f);
   else { static uint8_t chk[sizeof TAA_BLOB]; if (kernel_proc_copyout(pid, (intptr_t)g_taa_code, chk, sizeof chk) || memcmp(chk, TAA_BLOB, sizeof chk)) g_taa_code = taa_code_place(pid, f); }
@@ -98,9 +102,9 @@ static int taa_install(pid_t pid, FILE *f) {
   int rc = write_code(pid, (intptr_t)TAA_VT_SLOT, &mine, 8);
   kernel_proc_copyout(pid, (intptr_t)TAA_VT_SLOT, &cur, 8);
   if (rc || cur != mine) { uint64_t orig = TAA_ORIG; if (cur != TAA_ORIG) write_code(pid, (intptr_t)TAA_VT_SLOT, &orig, 8);
-    fprintf(f, "taa: NAO instalado: a posicao 13 nao aceitou a escrita (rc=%d, ficou %#lx)\n", rc, cur); return 0; }
+    fprintf(f, "taa: NOT installed: slot 13 did not take the write (rc=%d, stayed %#lx)\n", rc, cur); return 0; }
   g_taa_in = 1;
-  fprintf(f, "taa: gancho de passagem instalado: posicao 13 %#lx -> %#lx (protecao da pagina %#x antes, %#x depois)\n", (uint64_t)TAA_ORIG, mine, prot,
+  fprintf(f, "taa: pass-through hook installed: slot 13 %#lx -> %#lx (page protection %#x before, %#x after)\n", (uint64_t)TAA_ORIG, mine, prot,
           kernel_get_vmem_protection(pid, (intptr_t)(TAA_VT_SLOT & ~0x3fffULL), 0x4000));
   return 1;
 }
@@ -127,15 +131,15 @@ static float taa_f(uint32_t b) { float v; memcpy(&v, &b, 4); return v; }
 
 static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
   if (K < 1 || K > TAA_NCAP) K = TAA_NCAP;
-  if (!g_taa_key) { fprintf(f, "taa: captura pedida mas a chave taa_cap estava 0 quando o jogo abriu: nada feito\n"); return; }
-  if (s->stage != 5 || s->req_stop || !s->stg || !s->va) { fprintf(f, "taa: recusada (a frame gen nao esta rodando: stage=%d)\n", s->stage); notify("LPZ: TAA capture needs frame generation running"); return; }
+  if (!g_taa_key) { fprintf(f, "taa: capture requested but the key taa_cap was 0 when the game opened: nothing done\n"); return; }
+  if (s->stage != 5 || s->req_stop || !s->stg || !s->va) { fprintf(f, "taa: refused (frame gen is not running: stage=%d)\n", s->stage); notify("LPZ: TAA capture needs frame generation running"); return; }
   g_stg = s->stg;
   int N = ++g_taa_n; uint64_t AA = s->stg + MH_TAA_DATA;
   static struct taa_area a; memset(&a, 0, sizeof a);
   a.magic = TAA_MAGIC; a.on = 1; a.mode = 1;
   a.fn_dmsize = s->fn_dmsize; a.fn_avail_dm = (uint64_t)sym(pid, "libkernel.sprx", "sceKernelAvailableDirectMemorySize"); a.fn_avail_flex = (uint64_t)sym(pid, "libkernel.sprx", "sceKernelAvailableFlexibleMemorySize");
-  if (kernel_proc_copyin(pid, &a, (intptr_t)AA, sizeof a)) { fprintf(f, "taa: area de dados nao gravada: nada instalado\n"); return; }
-  fprintf(f, "taa %d: inicio (quadros=%d, area %#lx de %u bytes em stg, memoria livre por %#lx / %#lx)\n", N, K, AA, (unsigned)sizeof a, a.fn_avail_dm, a.fn_avail_flex);
+  if (kernel_proc_copyin(pid, &a, (intptr_t)AA, sizeof a)) { fprintf(f, "taa: data area not written: nothing installed\n"); return; }
+  fprintf(f, "taa %d: start (frames=%d, area %#lx of %u bytes in stg, memory free by %#lx / %#lx)\n", N, K, AA, (unsigned)sizeof a, a.fn_avail_dm, a.fn_avail_flex);
   if (!taa_install(pid, f)) { notify("LPZ: TAA capture could not hook the upscaler (see log)"); return; }
   /* ---- aprendizado: quais objetos de imagem aparecem, e o descritor de cada um (resolvido de fora) */
   static struct taa_lut lut[TAA_NLUT]; int nlut = 0; uint64_t ob4[4] = {0, 0, 0, 0}, seen[40]; int nseen = 0, role[40];   /* role: 0..3 = cor/prof/vetores/saida; 4 = outra das 7 */
@@ -151,28 +155,28 @@ static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
   int cal = g_game[0] ? vm_covers(pid, g_game[0], (uint64_t)g_out_w * g_out_h * 4) : -1;
   char path[96]; snprintf(path, sizeof path, "/data/lpz/taa%d.txt", N); FILE *tx = fopen(path, "w");
 #define TL(...) do { fprintf(f, __VA_ARGS__); if (tx) fprintf(tx, __VA_ARGS__); } while (0)
-  TL("LPZ medicao do upscaler do jogo %d (%s). Saida %ux%u, formato de tela %u. Chamadas do apply no aprendizado: %lu. Mapa do processo lista memoria de GPU: %s\n",
-     N, LPZ_VERSION, g_out_w, g_out_h, g_disp_fmt, calls, cal == 1 ? "sim" : "NAO (memoria das texturas nao conferida)");
+  TL("LPZ measurement of the game's upscaler %d (%s). Output %ux%u, screen format %u. Calls to apply while learning: %lu. Process map lists GPU memory: %s\n",
+     N, LPZ_VERSION, g_out_w, g_out_h, g_disp_fmt, calls, cal == 1 ? "yes" : "NO (texture memory not checked)");
   uint32_t RW = 0, RH = 0; uint64_t taa_bytes = 0; int bad4 = 0;
   for (int pass = 0; pass < 2; pass++) for (int m = 0; m < nseen; m++) { if ((role[m] < 4) != (pass == 0)) continue;   /* os 4 papeis primeiro na tabela */
     uint32_t d[8]; int got = taa_desc(pid, seen[m], d), ok = got && taa_desc_ok(pid, d, cal); uint64_t base = 0; uint32_t w = 0, h = 0, fmt = 0; if (got) taa_dim(d, &base, &w, &h, &fmt);
-    static const char *rn[5] = {"cor de render (c+0x00)", "profundidade (c+0x08)", "vetores (c+0x28)", "saida do TAA (devolvida[0])", "outra das 7 imagens (b+0x58..+0x88)"};
+    static const char *rn[5] = {"render color (c+0x00)", "depth (c+0x08)", "vectors (c+0x28)", "TAA output (returned[0])", "another of the 7 images (b+0x58..+0x88)"};
     uint64_t est = (uint64_t)w * h * (fmt == 71 ? 8 : 4);
-    TL("  objeto %#lx %s: %s", seen[m], rn[role[m]], got ? "" : "descritor NAO lido (ponteiro fora do mapa)\n");
-    if (got) { TL("%ux%u formato %u base %#lx ~%lu KiB%s | descritor", w, h, fmt, base, est >> 10, ok ? "" : " [NAO serve para a GPU]"); for (int q = 0; q < 8; q++) TL(" %08x", d[q]); TL("\n"); }
+    TL("  object %#lx %s: %s", seen[m], rn[role[m]], got ? "" : "descriptor NOT read (pointer outside the map)\n");
+    if (got) { TL("%ux%u format %u base %#lx ~%lu KiB%s | descriptor", w, h, fmt, base, est >> 10, ok ? "" : " [NOT usable by the GPU]"); for (int q = 0; q < 8; q++) TL(" %08x", d[q]); TL("\n"); }
     if (got && w >= 64 && h >= 64 && w <= 8192 && h <= 8192 && role[m] != 0 && role[m] != 1 && role[m] != 2) taa_bytes += est;
     if (role[m] == 0 && got) { RW = w; RH = h; }
     if (ok && nlut < TAA_NLUT) { lut[nlut].obj = seen[m]; memcpy(lut[nlut].d, d, 32); nlut++; } else if (role[m] < 4) bad4 = 1; }
   for (int q = 0; q < 4; q++) if (!ob4[q]) bad4 = 1;
-  if (RW) TL("resolucao interna do jogo nesta sessao: %ux%u = %.1f%% da saida (o XRS le vetores %ux%u em %#lx e profundidade em %#lx). Imagens do TAA (as 7 de b+0x58..+0x88, historico incluido, sem as entradas): ~%lu KiB (estimativa: 8 B/px no formato 71, 4 B/px nos outros)\n",
+  if (RW) TL("internal game resolution this session: %ux%u = %.1f%% of the output (XRS reads vectors %ux%u at %#lx and depth at %#lx). TAA images (the 7 of b+0x58..+0x88, history included, without the inputs): ~%lu KiB (estimate: 8 B/px in format 71, 4 B/px in the others)\n",
             RW, RH, 100.0 * RW / (g_out_w ? g_out_w : 1), g_ext_w[0], g_ext_h[0], g_ext_addr[0], g_ext_addr[1], taa_bytes >> 10);
   /* ---- imagens: so com as 3 areas livres do pipe do XRS (combo e Lite desligados) */
   int gpu = 0; const char *why = "";
   uint32_t X = (uint32_t)tune_num("taa_px", 512.0f), cx = (uint32_t)tune_num("bc_x", g_out_w / 2.0f), cy = (uint32_t)tune_num("bc_y", g_out_h / 2.0f);
   uint32_t nw = 0, nh = 0, SB = 0, ns[3] = {0, 0, 0}, nslot = 0, o0x = 0, o0y = 0, n0x = 0, n0y = 0; uint64_t ar[3] = {0, 0, 0}, M = 0; uint32_t asz[3] = {0, 0, 0};
-  if (calls < 3) why = "o apply nao foi chamado (jogo pausado / em menu?)";
-  else if (bad4 || !RW) why = "descritor de alguma entrada/saida nao resolvido";
-  else if (g_lp != &EXB || !g_bc_ok || g_lite_on) why = "as areas livres do pipe so existem no XRS com o combo e o Lite desligados";
+  if (calls < 3) why = "apply was not called (game paused / in a menu?)";
+  else if (bad4 || !RW) why = "descriptor of some input/output not resolved";
+  else if (g_lp != &EXB || !g_bc_ok || g_lite_on) why = "the free areas of the pipe only exist in XRS with the combo and Lite off";
   else {
     for (int r = 0; r < 3; r++) { ar[r] = lp_img_addr(g_bc_img0 + r); asz[r] = BC_RG[r][1] - BC_RG[r][0]; }
     M = ar[0];
@@ -187,8 +191,8 @@ static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
     if (ns[0] > nslot) ns[0] = nslot; if (ns[1] > nslot - ns[0]) ns[1] = nslot - ns[0]; ns[2] = nslot - ns[0] - ns[1];
     o0x = cx > X / 2 ? cx - X / 2 : 0; if (o0x > g_out_w - X) o0x = g_out_w - X; o0y = cy > X / 2 ? cy - X / 2 : 0; if (o0y > g_out_h - X) o0y = g_out_h - X;
     n0x = (uint32_t)((uint64_t)o0x * RW / g_out_w); if (n0x > RW - nw) n0x = RW - nw; n0y = (uint32_t)((uint64_t)o0y * RH / g_out_h); if (n0y > RH - nh) n0y = RH - nh;
-    if (!nslot) why = "nem um slot cabe nas areas livres";
-    else if (((M + TAA_MISC) >> 32) != (g_va >> 32) || (M & 0xff)) why = "area propria fora da faixa de 4 GiB do pipe";
+    if (!nslot) why = "not a single slot fits in the free areas";
+    else if (((M + TAA_MISC) >> 32) != (g_va >> 32) || (M & 0xff)) why = "own area outside the pipe's 4 GiB range";
     else gpu = 1; }
   static uint8_t img[TAA_MISC]; uint32_t lw = 0;
   if (gpu) {
@@ -203,14 +207,14 @@ static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
       taa_bdesc(t + 96, M + TAA_O_CTL, 4096); for (int r = 0; r < 3; r++) taa_bdesc(t + 100 + 4 * r, ar[r], asz[r]);
       for (uint32_t ix = 0; ix < 2; ix++) { uint32_t *w = (uint32_t *)(img + TAA_O_LIST + (k * 2 + ix) * TAA_LIST_SLOT);
         uint32_t n = (uint32_t)(taa_list(w, M + TAA_O_CODE, M + TAA_O_TBL + k * TAA_TBL_SZ, M + TAA_O_MARK, 0x7A000000u + (uint32_t)N * 0x100u + (k * 2 + ix) * 2, k, ix, X / 16) - w);
-        if (n * 4 > TAA_LIST_SLOT || (lw && n != lw)) { gpu = 0; why = "lista maior que o slot"; } lw = n; } }
+        if (n * 4 > TAA_LIST_SLOT || (lw && n != lw)) { gpu = 0; why = "list bigger than the slot"; } lw = n; } }
   }
   if (gpu) {
     static uint8_t rb[TAA_MISC];
-    if (upload(pid, M, img, sizeof img, f, "captura do upscaler") != 0 || kernel_proc_copyout(pid, (intptr_t)M, rb, sizeof rb) || memcmp(rb, img, sizeof img)) { gpu = 0; why = "area propria nao gravada / conferencia falhou"; }
+    if (upload(pid, M, img, sizeof img, f, "capture of the upscaler") != 0 || kernel_proc_copyout(pid, (intptr_t)M, rb, sizeof rb) || memcmp(rb, img, sizeof img)) { gpu = 0; why = "own area not written / check failed"; }
   }
   uint8_t *buf = NULL; int inl = 0;
-  if (gpu) { buf = malloc((size_t)K * SB); if (!buf) { buf = malloc(SB); inl = 1; } if (!buf) { gpu = 0; why = "sem memoria no injetor"; } }
+  if (gpu) { buf = malloc((size_t)K * SB); if (!buf) { buf = malloc(SB); inl = 1; } if (!buf) { gpu = 0; why = "no memory in the injector"; } }
   if (gpu) {
     uint64_t l0 = M + TAA_O_LIST, t0 = M + TAA_O_TBL; uint32_t v;
     kernel_proc_copyin(pid, &lw, (intptr_t)(MH_STATE_ADDR + __builtin_offsetof(struct mh_state, taa_words)), 4);
@@ -221,10 +225,10 @@ static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
     kernel_proc_copyin(pid, &t0, (intptr_t)(AA + __builtin_offsetof(struct taa_area, tables)), 8);
     kernel_proc_copyin(pid, tb, (intptr_t)(AA + __builtin_offsetof(struct taa_area, tbl_sz)), sizeof tb);
     uint32_t gn[2] = {1, (uint32_t)nlut}; kernel_proc_copyin(pid, gn, (intptr_t)(AA + __builtin_offsetof(struct taa_area, gpu)), 8);
-    TL("imagens: recorte %ux%u do %ux%u em x=%u y=%u; render %ux%u em x=%u y=%u; %u bytes por quadro; %u slots (%u/%u/%u nas areas de %u/%u/%u KiB do pipe do XRS, nenhuma alocacao nova); lista de %u palavras; %s\n",
+    TL("images: crop %ux%u of %ux%u at x=%u y=%u; render %ux%u at x=%u y=%u; %u bytes per frame; %u slots (%u/%u/%u in the %u/%u/%u KiB areas of the XRS pipe, no new allocation); list of %u words; %s\n",
        X, X, g_out_w, g_out_h, o0x, o0y, nw, nh, n0x, n0y, SB, nslot, ns[0], ns[1], ns[2], asz[0] >> 10, asz[1] >> 10, asz[2] >> 10, lw,
-       inl ? "memoria do injetor curta: grava cada quadro direto no arquivo" : "quadros guardados na memoria do injetor ate o fim");
-  } else TL("imagens: NAO capturadas (%s); sai so o log dos %d quadros\n", why, K);
+       inl ? "little injector memory: writes each frame straight to the file" : "frames kept in injector memory until the end");
+  } else TL("images: NOT captured (%s); only the log of the %d frames comes out\n", why, K);
   /* ---- captura */
   { uint32_t cn[2] = {(uint32_t)K, 0}, md = 2; kernel_proc_copyin(pid, cn, (intptr_t)(AA + __builtin_offsetof(struct taa_area, cap_n)), 8);
     kernel_proc_copyin(pid, &md, (intptr_t)(AA + __builtin_offsetof(struct taa_area, mode)), 4); }
@@ -232,11 +236,11 @@ static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
   if (gpu) {
     for (int i = 0; i < K; i++) { uint32_t sl = (uint32_t)i % nslot, dn = 0; int lim = i ? 1000 : 3000;   /* 0,5 s por quadro (1,5 s no primeiro) */
       for (int w = 0; w < lim && dn != (uint32_t)i + 1; w++) { usleep(500); kernel_proc_copyout(pid, (intptr_t)(M + TAA_O_CTL + (16 + sl) * 4), &dn, 4); }
-      if (dn != (uint32_t)i + 1) { TL("quadro %d: a GPU nao fechou o slot %u a tempo (marca %u): captura encerrada com %d quadros seguidos\n", i, sl, dn, got); break; }
+      if (dn != (uint32_t)i + 1) { TL("frame %d: the GPU did not close slot %u in time (mark %u): capture ended with %d frames in a row\n", i, sl, dn, got); break; }
       uint64_t sa = sl < ns[0] ? ar[0] + TAA_MISC + (uint64_t)sl * SB : sl < ns[0] + ns[1] ? ar[1] + (uint64_t)(sl - ns[0]) * SB : ar[2] + (uint64_t)(sl - ns[0] - ns[1]) * SB;
       uint8_t *dst = inl ? buf : buf + (size_t)i * SB; int rc = 0;
       for (uint32_t q = 0; q < SB && !rc; q += 1u << 20) rc = kernel_proc_copyout(pid, (intptr_t)(sa + q), dst + q, SB - q > (1u << 20) ? (1u << 20) : SB - q);
-      if (rc) { TL("quadro %d: leitura do slot falhou: captura encerrada com %d quadros\n", i, got); break; }
+      if (rc) { TL("frame %d: reading the slot failed: capture ended with %d frames\n", i, got); break; }
       if (inl) { snprintf(path, sizeof path, "/data/lpz/taa%d_f%02d.bin", N, i); FILE *o = fopen(path, "wb"); if (o) { fwrite(buf, 1, SB, o); fclose(o); } }
       uint32_t z = 0; kernel_proc_copyin(pid, &z, (intptr_t)(M + TAA_O_CTL + (16 + sl) * 4), 4);   /* slot livre para o quadro i + nslot */
       got++; }
@@ -246,27 +250,27 @@ static void taa_capture(pid_t pid, FILE *f, struct mh_state *s, int K) {
   { uint64_t z8 = 0; uint32_t z = 0; kernel_proc_copyin(pid, &z8, (intptr_t)(MH_STATE_ADDR + __builtin_offsetof(struct mh_state, taa_list)), 8);
     if (gpu) kernel_proc_copyin(pid, &z, (intptr_t)(M + TAA_O_CTL + 14 * 4), 4); }
   /* ---- arquivos */
-  if (kernel_proc_copyout(pid, (intptr_t)AA, &a, sizeof a)) { TL("registros nao lidos\n"); a.cap_k = 0; }
+  if (kernel_proc_copyout(pid, (intptr_t)AA, &a, sizeof a)) { TL("records not read\n"); a.cap_k = 0; }
   uint32_t emit = 0, skip = 0; kernel_proc_copyout(pid, (intptr_t)(MH_STATE_ADDR + __builtin_offsetof(struct mh_state, taa_emit)), &emit, 4); kernel_proc_copyout(pid, (intptr_t)(MH_STATE_ADDR + __builtin_offsetof(struct mh_state, taa_skip)), &skip, 4);
-  TL("memoria do processo do jogo (medida na 1a chamada, resolucao interna %ux%u): direta total %lu MiB, maior bloco direto livre %lu KiB (rc=%#x), flexivel livre %lu KiB (rc=%#x); o XRS ocupa %lu MiB da direta\n",
+  TL("game process memory (measured at the 1st call, internal resolution %ux%u): direct total %lu MiB, largest free direct block %lu KiB (rc=%#x), flexible free %lu KiB (rc=%#x); XRS takes %lu MiB of the direct memory\n",
      RW, RH, a.dm_pool >> 20, a.dm_free >> 10, a.rc_dm, a.flex_free >> 10, a.rc_flex, s->size >> 20);
-  TL("captura: %u registros do apply, %d quadros com imagem (seguidos, a partir do 0); listas encaixadas no flip (total da sessao) %u, puladas %u; slot ocupado visto pela GPU no quadro %d\n",
+  TL("capture: %u apply records, %d frames with an image (in a row, from 0); lists placed in the flip (session total) %u, skipped %u; busy slot seen by the GPU in frame %d\n",
      a.cap_k, got, emit, skip, (int)over - 1);
   uint32_t nr = a.cap_k > TAA_NCAP ? TAA_NCAP : a.cap_k;
   for (uint32_t i = 0; i < nr; i++) { const struct taa_rec *R = &a.rec[i];
-    TL("quadro %2u: chamada %lu tsc %lu | jitter (b+0xf8, depois do apply) %.6f %.6f px de render | contador %u mod %u | corte %u | fov %.5f | pedido %u falta %#x | saida[0] %#lx cor %#lx prof %#lx vet %#lx\n",
+    TL("frame %2u: call %lu tsc %lu | jitter (b+0xf8, after apply) %.6f %.6f render px | counter %u mod %u | cut %u | fov %.5f | request %u missing %#x | output[0] %#lx color %#lx depth %#lx vec %#lx\n",
        i, R->seq, R->tsc, taa_f(R->bf[46]), taa_f(R->bf[47]), R->bt[14], R->bt[12], (unsigned)((R->in[7] >> 40) & 0xffu), taa_f((uint32_t)R->in[9]), R->armed, R->miss, R->res[0], R->in[0], R->in[1], R->in[5]);
     if (tx) { fprintf(tx, "  c[0..21] hex:"); for (int q = 0; q < 22; q++) fprintf(tx, " %016lx", R->in[q]);
-      fprintf(tx, "\n  c[0..21] float (baixo alto):"); for (int q = 0; q < 22; q++) fprintf(tx, " %g %g", taa_f((uint32_t)R->in[q]), taa_f((uint32_t)(R->in[q] >> 32)));
-      fprintf(tx, "\n  7 antes:"); for (int q = 0; q < 7; q++) fprintf(tx, " %#lx", R->pre[q]); fprintf(tx, "\n  7 devolvidas:"); for (int q = 0; q < 7; q++) fprintf(tx, " %#lx", R->res[q]);
+      fprintf(tx, "\n  c[0..21] float (low high):"); for (int q = 0; q < 22; q++) fprintf(tx, " %g %g", taa_f((uint32_t)R->in[q]), taa_f((uint32_t)(R->in[q] >> 32)));
+      fprintf(tx, "\n  7 before:"); for (int q = 0; q < 7; q++) fprintf(tx, " %#lx", R->pre[q]); fprintf(tx, "\n  7 returned:"); for (int q = 0; q < 7; q++) fprintf(tx, " %#lx", R->res[q]);
       fprintf(tx, "\n  b+0x40..+0xff:"); for (int q = 0; q < 48; q++) fprintf(tx, " %08x", R->bf[q]); fprintf(tx, "\n  b+0x190..+0x1cf:"); for (int q = 0; q < 16; q++) fprintf(tx, " %08x", R->bt[q]); fprintf(tx, "\n"); } }
   snprintf(path, sizeof path, "/data/lpz/taa%d_rec.bin", N); { FILE *o = fopen(path, "wb"); if (o) { fwrite(a.rec, sizeof(struct taa_rec), TAA_NCAP, o); fclose(o); } }
-  if (gpu && !inl) for (int i = 0; i < got; i++) { snprintf(path, sizeof path, "/data/lpz/taa%d_f%02d.bin", N, i); FILE *o = fopen(path, "wb"); int rc = !o; if (o) { rc = fwrite(buf + (size_t)i * SB, 1, SB, o) != SB; fclose(o); } if (rc) TL("  %s NAO gravado\n", path); }
-  if (gpu) TL("arquivos: /data/lpz/taa%d_f00.bin .. f%02d.bin (%u bytes cada, %lu KiB no total) + taa%d_rec.bin (%u bytes) + taa%d.txt\n", N, got - 1, SB, ((uint64_t)got * SB) >> 10, N, (unsigned)(TAA_NCAP * sizeof(struct taa_rec)), N);
-  if (tx) { fprintf(tx, "FORMATO taa%d_fKK.bin (little endian, tudo LINEAR): 24 uint de cabecalho: 'LPZT'(0x545A504C), versao 1, quadro k, buffer de tela, x0, y0, largura, altura do recorte na saida, "
-      "x0, y0, largura, altura do recorte de render, tamanhos (w | h << 16) das texturas cor, profundidade, vetores, saida do TAA, final, e os deslocamentos em bytes de: final, TAA, cor, profundidade, vetores, fim; slot.\n"
-      "final: uint por pixel, R bits 0-9, G 10-19, B 20-29 (imagem da tela com HUD, antes de qualquer coisa do LPZ). TAA e cor: 2 uint por pixel = 4 half (R, G, B, A). profundidade: float32 cru. vetores: uint = 2 half (x, y) crus.\n"
-      "taa%d_rec.bin: %d x struct taa_rec (%u bytes; mihawk/taa.h). O jitter de cada quadro e o do registro de mesmo numero (lido DEPOIS do apply).\n", N, N, TAA_NCAP, (unsigned)sizeof(struct taa_rec)); fclose(tx); }
+  if (gpu && !inl) for (int i = 0; i < got; i++) { snprintf(path, sizeof path, "/data/lpz/taa%d_f%02d.bin", N, i); FILE *o = fopen(path, "wb"); int rc = !o; if (o) { rc = fwrite(buf + (size_t)i * SB, 1, SB, o) != SB; fclose(o); } if (rc) TL("  %s NOT written\n", path); }
+  if (gpu) TL("files: /data/lpz/taa%d_f00.bin .. f%02d.bin (%u bytes each, %lu KiB in total) + taa%d_rec.bin (%u bytes) + taa%d.txt\n", N, got - 1, SB, ((uint64_t)got * SB) >> 10, N, (unsigned)(TAA_NCAP * sizeof(struct taa_rec)), N);
+  if (tx) { fprintf(tx, "FORMAT taa%d_fKK.bin (little endian, all LINEAR): 24 uint header: 'LPZT'(0x545A504C), version 1, frame k, screen buffer, x0, y0, width, height of the crop in the output, "
+      "x0, y0, width, height of the render crop, sizes (w | h << 16) of the textures color, depth, vectors, TAA output, final, and the byte offsets of: final, TAA, color, depth, vectors, end; slot.\n"
+      "final: one uint per pixel, R bits 0-9, G 10-19, B 20-29 (screen image with HUD, before anything from LPZ). TAA and color: 2 uint per pixel = 4 half (R, G, B, A). depth: raw float32. vectors: uint = 2 raw half (x, y).\n"
+      "taa%d_rec.bin: %d x struct taa_rec (%u bytes; mihawk/taa.h). The jitter of each frame is the one of the record with the same number (read AFTER apply).\n", N, N, TAA_NCAP, (unsigned)sizeof(struct taa_rec)); fclose(tx); }
 #undef TL
   free(buf);
   notify(got ? "LPZ: TAA frames captured" : "LPZ: TAA log captured (no images, see log)");

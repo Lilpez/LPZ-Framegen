@@ -263,7 +263,9 @@ static char g_player_id[12] = "------";   /* fixed ID of this console (shown in 
 static int g_report_req;   /* "Report a problem" requested in the menu (the main loop sends it) */
 static int g_ovmenu, g_ov_ready, g_ov_dirty;   /* panel menu (modes with Guard): active / image uploaded / redraw */
 static char g_h1[64], g_h2[64]; static int g_hwarn;   /* help for the selected item (2 lines) */
-static int item_hidden(int page, int i) { return (!page && i == IT_OVL) || (page && i == AV_BIG) || (!page && i == IT_BIG) || (page && i == AV_BLUR) || (g_ovmenu && (page ? i == AV_BACK : i == IT_CLOSE)) || (page && (i == AV_BLUR || i == AV_FIX) && HDR_LIM) || (page && i == AV_HDR) || (page && i == AV_NAT && !g_ovmenu); } /* hidden items: HDR has no menu option; Native 1440p only exists in the panel; the panel footer already says Close/Back */
+/* options this game version has no known address for (shared/game_build.h): not offered */
+static int adv_off(int i) { return (i == AV_NAT && !GB_HAS_SMALL_OUTPUT) || (i == AV_VIG && !GB_HAS_VIGNETTE); }
+static int item_hidden(int page, int i) { return (page && adv_off(i)) || (!page && i == IT_OVL) || (page && i == AV_BIG) || (!page && i == IT_BIG) || (page && i == AV_BLUR) || (g_ovmenu && (page ? i == AV_BACK : i == IT_CLOSE)) || (page && (i == AV_BLUR || i == AV_FIX) && HDR_LIM) || (page && i == AV_HDR) || (page && i == AV_NAT && !g_ovmenu); } /* hidden items: HDR has no menu option; Native 1440p only exists in the panel; the panel footer already says Close/Back */
 static char g_msg[64];
 /* Compact menu: each row points at an existing (page, item), so the web page and the config stay the same. Focus 1..n. */
 /* With XRS the preset row is hidden (Guard fixes do not apply to it). */
@@ -271,7 +273,7 @@ static const uint8_t TAB0[] = {IT_FG, IT_GEN, IT_BIG, IT_ADV};   /* Settings row
 static const uint8_t TAB1[] = {AV_SHARP, AV_FIX, AV_RES, AV_NAT, AV_FILA, AV_FPS, AV_GFX, AV_VIG, AV_WEATHER, AV_CMENU, AV_REPORT};
 static int tab0_n(uint8_t *out) { int n = 0; for (int i = 0; i < (int)sizeof TAB0; i++) { if (TAB0[i] == IT_ADV && g_big_ok) continue; if (TAB0[i] == IT_BIG && !g_big_ok) continue; if (out) out[n] = TAB0[i]; n++; } return n; }
 static int g_tab, g_focus;
-static int tab1_n(uint8_t *out) { int n = 0; for (int i = 0; i < (int)sizeof TAB1; i++) { if ((g_hdr_now || g_set.modo == 8) && TAB1[i] == AV_FIX) continue; if (TAB1[i] == AV_BIG && !g_big_ok) continue; if (out) out[n] = TAB1[i]; n++; } return n; }
+static int tab1_n(uint8_t *out) { int n = 0; for (int i = 0; i < (int)sizeof TAB1; i++) { if ((g_hdr_now || g_set.modo == 8) && TAB1[i] == AV_FIX) continue; if (TAB1[i] == AV_BIG && !g_big_ok) continue; if (adv_off(TAB1[i])) continue; if (out) out[n] = TAB1[i]; n++; } return n; }
 #ifdef LPZ_XRS_ONLY   /* single screen of the XRS-only build: on/off and FPS counter */
 static const uint8_t XO_PG[2] = {0, 1}, XO_IT[2] = {IT_FG, AV_FPS};
 static int tab_count(void) { return 2; }
@@ -338,7 +340,7 @@ static void ui_build(void) {
     ui_item(6, g_sel == AV_FPS, "FPS counter", g_set.fps ? "On" : "Off");
     if (0) ui_item(7, g_sel == AV_HDR, "HDR mode", g_hdr_opt ? (g_hdr_opt != g_hdr_boot ? "Experimental (restart)" : "Experimental") : (g_hdr_opt != g_hdr_boot ? "Off (restart)" : "Off"));
     ui_item(9, g_sel == AV_WEATHER, "Built-in weather fix", g_weather ? (g_weather != g_weather_boot ? "On (restart)" : "On") : (g_weather != g_weather_boot ? "Off (restart)" : "Off"));
-    ui_item(8, g_sel == AV_VIG, "Vignette", g_no_vig ? (g_no_vig != g_vig_boot ? "Off (restart)" : "Off") : (g_no_vig != g_vig_boot ? "On (restart)" : "On"));
+    if (!adv_off(AV_VIG)) ui_item(8, g_sel == AV_VIG, "Vignette", g_no_vig ? (g_no_vig != g_vig_boot ? "Off (restart)" : "Off") : (g_no_vig != g_vig_boot ? "On (restart)" : "On"));
     ui_item(7, g_sel == AV_GFX, "Lighter graphics", g_set.gfx ? (g_set.gfx != g_gfx_boot ? "Off (restart)" : "Off") : (g_set.gfx != g_gfx_boot ? "On (restart)" : "On"));
     ui_item(10, g_sel == AV_CMENU, "Menu shortcut", COMBOS[g_set.c_menu].name);
     ui_action(11, g_sel == AV_REPORT, "Report a problem");   /* Back: circle button */
@@ -475,12 +477,12 @@ static void menu_view(struct md_view *v) {
     /* Output resolution: 4K (default), 1440p, 1080p; takes effect after restarting the game (orange until then) */
     { const char *tv = g_tv_res == 1440 ? "Auto (1440p)" : g_tv_res == 1080 || g_tv_res == 720 ? "Auto (1080p)" : g_tv_res == 2160 ? "Auto (4K)" : "Auto";
       snprintf(val[2], sizeof val[2], "%s%s", g_saida == -1 ? tv : g_saida == 1080 ? "1080p" : g_saida == 1440 ? "1440p" : "4K", g_saida != g_saida_boot ? " (restart)" : ""); }
-    ROW(MD_VALUE, g_sel == AV_NAT, 0, 0, 0, 0, (uint8_t)(g_saida != g_saida_boot), "Output resolution", val[2]);
+    if (!adv_off(AV_NAT)) ROW(MD_VALUE, g_sel == AV_NAT, 0, 0, 0, 0, (uint8_t)(g_saida != g_saida_boot), "Output resolution", val[2]);
     ROW(MD_GAP, 0, 0, 24, 0, 0, 0, 0, 0);
     ROW(MD_VALUE, g_sel == AV_FILA, 0, 0, 0, 0, 0, "Input lag", g_set.fila == 3 ? "Smoother" : g_set.fila ? "Lower lag" : "Unlimited");
     ROW(MD_TOGGLE, g_sel == AV_FPS, (uint8_t)g_set.fps, 0, 0, 0, 0, "FPS counter", 0);
     ROW(MD_TOGGLE, g_sel == AV_GFX, (uint8_t)!g_set.gfx, 0, 0, 0, 0, "Lighter graphics", 0);
-    ROW(MD_TOGGLE, g_sel == AV_VIG, (uint8_t)!g_no_vig, 0, 0, 0, 0, "Vignette", 0);
+    if (!adv_off(AV_VIG)) ROW(MD_TOGGLE, g_sel == AV_VIG, (uint8_t)!g_no_vig, 0, 0, 0, 0, "Vignette", 0);
     ROW(MD_TOGGLE, g_sel == AV_WEATHER, (uint8_t)g_weather, 0, 0, 0, 0, "Built-in weather fix", 0);
     ROW(MD_VALUE, g_sel == AV_CMENU, 0, 0, 0, 1, 0, "Menu shortcut", combo_pretty(g_set.c_menu));
     ROW(MD_ACTION, g_sel == AV_REPORT, 0, 0, 0, 0, 0, "Report a problem", 0);
@@ -550,9 +552,10 @@ static void menu_change(int page, int sel, uint32_t pressed) {
   case AV_FILA: g_set.fila = g_set.fila == 2 ? 3 : 2; break;
   case AV_FPS: g_set.fps = !g_set.fps; g_ovmode = g_set.fps; break;   /* the FPS counter of the small menu = FPS mode */
   case AV_WEATHER: g_weather = !g_weather; if (g_weather != g_weather_boot) snprintf(g_msg, sizeof g_msg, "  Weather fix applies after game restart"); break;
-  case AV_VIG: g_no_vig = !g_no_vig; if (g_no_vig != g_vig_boot) snprintf(g_msg, sizeof g_msg, "  Vignette applies after game restart"); break;
+  case AV_VIG: if (adv_off(AV_VIG)) break;
+    g_no_vig = !g_no_vig; if (g_no_vig != g_vig_boot) snprintf(g_msg, sizeof g_msg, "  Vignette applies after game restart"); break;
   case AV_NAT:
-    if (g_set.modo == 8) break;   /* (RC9) XRS: output fixed at 4K */
+    if (g_set.modo == 8 || adv_off(AV_NAT)) break;   /* (RC9) XRS: output fixed at 4K */
     { static const int OUTS[4] = {0, 1440, 1080, -1}; int k = g_saida == -1 ? 3 : g_saida == 1080 ? 2 : g_saida == 1440 ? 1 : 0;   /* 4K -> 1440p -> 1080p -> Auto */
     g_saida = OUTS[(k + 4 + d) % 4]; if (g_saida == 1440) g_nativo = 1; }   /* 1440p turns on the mode table (native); 1080p is always native */
     if (g_saida != g_saida_boot) snprintf(g_msg, sizeof g_msg, "  Output resolution applies after game restart"); break;
@@ -580,10 +583,10 @@ static uint32_t g_taps;   /* buttons seen by the pad hook since the last read (q
 static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
   uint32_t cm = COMBOS[g_set.c_menu].mask, cf = COMBOS[g_set.c_fg].mask;
   uint32_t cm2 = (cm & BT_L1) ? (BT_L3 | BT_R3 | BT_RIGHT) : 0;   /* second menu shortcut, without L1+R1 */
-  static int seen; if (!seen && b && log) { seen = 1; fprintf(log, "controle: botoes chegando (%#x)\n", b); }   /* diagnostic: menu that does not open */
+  static int seen; if (!seen && b && log) { seen = 1; fprintf(log, "controller: buttons arriving (%#x)\n", b); }   /* diagnostic: menu that does not open */
   uint32_t pressed = (b | g_taps) & ~g_prev_b;
   { static uint32_t lb; uint32_t sb = b & (BT_L1 | BT_R1 | BT_L3 | BT_R3 | BT_RIGHT | BT_LEFT | BT_UP | BT_DOWN);
-    if (log && (sb & (BT_L1 | BT_R1 | BT_L3 | BT_R3)) && sb != lb) fprintf(log, "controle: atalho? botoes %#x (menu precisa %#x)\n", b, cm); lb = sb; }
+    if (log && (sb & (BT_L1 | BT_R1 | BT_L3 | BT_R3)) && sb != lb) fprintf(log, "controller: shortcut? buttons %#x (menu needs %#x)\n", b, cm); lb = sb; }
   int changed = 0, live = 0;
   /* combos: hold for 400 ms */
   if ((b & cm) == cm || (cm2 && (b & cm2) == cm2)) { if (!g_hold_menu_ms) g_hold_menu_ms = now_ms; }
@@ -596,12 +599,12 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
     if (!g_menu_open) settings_save();
     else if (!g_short_menu) g_big_req = 1;   /* (RC17) the shortcut opens the full menu; the short one only with "Short menu" On */
     changed = live = 1;
-    if (log) fprintf(log, "menu %s\n", g_menu_open ? "aberto" : "fechado");
+    if (log) fprintf(log, "menu %s\n", g_menu_open ? "open" : "closed");
   } else if (!g_combo_fired && g_hold_fg_ms && now_ms - g_hold_fg_ms >= 400) {
     g_combo_fired = 1; g_set.fg = !g_set.fg; settings_save();
     changed = live = 1;
     notify(g_set.fg ? "LPZ: 60 FPS ON" : "LPZ: 60 FPS OFF (30 FPS)");
-    if (log) fprintf(log, "atalho: frame gen %d\n", g_set.fg);
+    if (log) fprintf(log, "shortcut: frame gen %d\n", g_set.fg);
   } else if (g_menu_open && g_big) {   /* big menu: L1/R1 switch tabs (so this comes before the shortcut-button test) */
     uint32_t nav = pressed, RP = BT_UP | BT_DOWN | BT_LEFT | BT_RIGHT;   /* the 4 directions repeat while held */
     if (b & RP) {
@@ -611,7 +614,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
     int r = big_tick(b, pressed, nav);
     if (r & 1) { g_bdirty = 1; if (!g_big_press_ms) g_big_press_ms = now_ms; }   /* time from the button to the list on the GPU */
     if (!g_big && !g_short_menu) g_menu_open = 0;   /* (RC17) no short menu behind it: closing the full menu closes everything */
-    if (!g_big && log) fprintf(log, "menu grande fechado\n");
+    if (!g_big && log) fprintf(log, "big menu closed\n");
     g_prev_b = b; if ((r & 2) || !g_big) apply_live(pid); if (r) ui_push(pid); if (!g_big) settings_save();   /* (RC18) closing must also clear the game's menu_open (pad stayed blocked) */   /* save only on close: an fsync on every step stalls the pad */
     return;
   } else if (g_menu_open && !(b & (BT_L1 | BT_R1 | BT_L3 | BT_R3))) {   /* no navigation while shortcut buttons are held */
@@ -639,7 +642,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
         else { g_menu_open = 0; settings_save(); changed = live = 1; }
       }
       tab_sync();
-      if (!g_menu_open && log) fprintf(log, "menu fechado (salvo)\n");
+      if (!g_menu_open && log) fprintf(log, "menu closed (saved)\n");
       g_prev_b = b; if (live) apply_live(pid); if (changed) ui_push(pid);
       return;
     }
@@ -653,7 +656,7 @@ static void menu_tick(pid_t pid, uint32_t b, uint64_t now_ms, FILE *log) {
       if (g_page) { g_page = 0; g_sel = IT_ADV; changed = 1; }
       else { g_menu_open = 0; settings_save(); changed = live = 1; }
     }
-    if (!g_menu_open && log) fprintf(log, "menu fechado (salvo)\n");
+    if (!g_menu_open && log) fprintf(log, "menu closed (saved)\n");
   }
   g_prev_b = b;
   if (live) apply_live(pid);

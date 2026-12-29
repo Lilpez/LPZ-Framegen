@@ -26,6 +26,10 @@ static int lpz_log_one(const char *src, const char *rel, const char *dst) {   /*
   if (!stat(dst, &b) && a.st_ino == b.st_ino && a.st_dev == b.st_dev) return 1;
   remove(dst); if (!link(src, dst)) return 1; return symlink(rel, dst) ? -1 : 2;
 }
+/* 1 = this end of a log is the one of a session that ended normally (the second line: logs written before 2.0.0-*.6, in Portuguese) */
+static inline int lpz_log_closed(const char *p) {
+  return strstr(p, "game closed") || strstr(p, "game closing") || strstr(p, "hook given back") || strstr(p, "controller given back") ||
+         strstr(p, "jogo fechou") || strstr(p, "jogo fechando") || strstr(p, "devolvido"); }
 static int lpz_logs_link(void) {
   mkdir(LPZ_DIR "/logs", 0777);
   int p = lpz_log_one(LOG_PREV, "../LPZ_LOG_prev.txt", LPZ_DIR "/logs/LPZ_previous.txt");
@@ -38,7 +42,7 @@ static int lpz_log_trim(void) {
   struct stat st; int fd = open(LOG_MAIN, O_RDWR); if (fd < 0) return 0;
   int ok = 0; char *b = NULL;
   if (!fstat(fd, &st) && st.st_size > LOG_MAX && (b = malloc(LOG_TAIL))) {
-    static const char mk[] = "\n===== (log cortado aqui: passou de 3 MB, ficam o comeco e o ultimo 1 MB) =====\n";
+    static const char mk[] = "\n===== (log cut here: it went over 3 MB, the start and the last 1 MB stay) =====\n";
     ssize_t n = pread(fd, b, LOG_TAIL, st.st_size - LOG_TAIL);
     if (n > 0) { char *s = memchr(b, '\n', (size_t)n); size_t sk = s ? (size_t)(s - b) + 1 : 0; size_t m = (size_t)n - sk;
       if (pwrite(fd, mk, sizeof mk - 1, LOG_HEAD) == (ssize_t)sizeof mk - 1 && pwrite(fd, b + sk, m, LOG_HEAD + (off_t)sizeof mk - 1) == (ssize_t)m)

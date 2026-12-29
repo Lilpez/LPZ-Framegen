@@ -58,7 +58,7 @@ static __attribute__((noinline)) int mh_live(struct mh_state *s, struct agc_cb *
 #ifdef LPZ_LATENCY_TEST   /* warp / anti-lag only fit in latency-test builds */
     uint32_t *bw = (uint32_t *)b;   /* words 13..15: right stick now, previous, strength */
     bw[13] = s->stk[0][0] | ((uint32_t)s->stk[0][1] << 8) | ((uint32_t)s->stk[2][0] << 16) | ((uint32_t)s->stk[2][1] << 24); bw[14] = s->stk[1][0] | ((uint32_t)s->stk[1][1] << 8); bw[15] = s->warp_pct;   /* words 9..11 belong to the menu and are not written here */
-    { const uint64_t *G = (const uint64_t *)0xDC26970ULL;   /* game camera (right, forward, up, position) for the GPU: words 256..271 */
+    { const uint64_t *G = (const uint64_t *)GB_CAM_VA;   /* game camera (right, forward, up, position) for the GPU: words 256..271 */
 #pragma clang loop unroll(disable)
       for (int i = 0; i < 8; i++) b[128 + i] = G[i]; }
 #endif
@@ -179,7 +179,7 @@ int mh_pad(int handle, uint8_t *data) {
 #ifndef LPZ_NO_ROLLBACK_HOLD   /* stick hold on release (only used with warp) */
     { /* auto_rl[0][0] = last strong value (|x-128| > 50). On release with the camera ahead (thp != 0) the game
  * keeps receiving it while the camera asks (auto_k). auto_pad: 0 off-centre, 1 released, 2 holding. */
-      const volatile uint32_t *cm = (const volatile uint32_t *)0xEBC6D00ULL;
+      const volatile uint32_t *cm = (const volatile uint32_t *)GB_CAMDIR_VA;
       unsigned real = data[6], d = real > 128 ? real - 128 : 128 - real;
       if (cm[0] & 0x40u) {
         if (d > 44) { if (s->auto_pad || d >= s->auto_rl[0][1]) { s->auto_rl[0][0] = (uint8_t)real; s->auto_rl[0][1] = (uint8_t)d; } s->auto_pad = 0; }   /* 44 = the game's dead zone; keep the peak of the push */
@@ -234,9 +234,9 @@ void *mh_flip(void *dcb, int handle, int idx, unsigned mode, int64_t arg) {
   if (s->magic == MH_MAGIC) { s->game_flip_mode = mode; if (s->force_vsync && (mode == 2 || mode == 3 || mode == 6)) mode = 1; }   /* no tearing: flip on vsync only */
   if (s->magic == MH_MAGIC) {
     if (s->stage == 5 && !s->req_stop && s->disp_buf0 &&                 /* the game's display changed: stop for good */
-        (*(volatile uint64_t *)(0x400000ULL + 0xE3BEE20) != s->disp_buf0 ||
-         *(volatile uint64_t *)(0x400000ULL + 0xE3BEE40) != s->disp_buf1 ||
-         *(volatile uint8_t *)(0x400000ULL + 0xE3BDD40) != s->disp_reset ||   /* one byte; 0xE3BDD41/42 are other game flags */
+        (*(volatile uint64_t *)(0x400000ULL + GB_DISP_BUF0) != s->disp_buf0 ||
+         *(volatile uint64_t *)(0x400000ULL + GB_DISP_BUF0 + 32) != s->disp_buf1 ||
+         *(volatile uint8_t *)(0x400000ULL + GB_DISP_RESET) != s->disp_reset ||   /* one byte; 0xE3BDD41/42 are other game flags */
          *(volatile uint8_t *)MH_FMT_ADDR != s->disp_fmt)) { s->disp_trip = 1; s->req_stop = 1; }
     if (s->stage == 0) mh_setup(s);
     else if (s->stage == 3 && s->copy_seq != s->copy_done) mh_copy(s);

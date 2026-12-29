@@ -379,7 +379,7 @@ static int cb_build(void) {
   if (mg) { EXL.init = L->init; EXL.init_len = L->init_len; EXL.init_img = imap[L->init_img]; }   /* the weights: uploaded with the pipe (lp upload "pesos") */
   if (scr_need) { EXL.off_scratch = X->off_images + scr_off; EXL.scr_waves = L->scr_waves; EXL.scr_wave = L->scr_wave; }   /* the list then saves/sets/restores COMPUTE_TMPRING_SIZE (lp_build_stream) */
   g_cb_npl = (uint32_t)nk; g_cb_nmid = 0; for (uint32_t i = 0; i < n; i++) if (g_xp[i].mode == 10) g_cb_nmid++; g_cb_nimg = nli;
-  snprintf(g_combo_map, sizeof g_combo_map, "historico %u imagens ate %#x (regiao %u), temporarias %u imagens pico %#x..%#x (%.2f MiB de %.2f), %u na area da captura, resto do KEY ate %#x, tabelas %#lx (%lu KiB), codigo extra %#x (%u bytes: combo %u + pacote %u), w %#x, spill %#x (%u KiB), %u kernels psbc",
+  snprintf(g_combo_map, sizeof g_combo_map, "history %u images up to %#x (region %u), temporary %u images peak %#x..%#x (%.2f MiB of %.2f), %u in the capture area, rest of KEY up to %#x, tables %#lx (%lu KiB), extra code %#x (%u bytes: combo %u + pack %u), w %#x, spill %#x (%u KiB), %u psbc kernels",
            npers, pa_hist, pr_hist, nplace, CB_SCR.a, peak, (peak - CB_SCR.a) / 1048576.0, (CB_SCR.b - CB_SCR.a) / 1048576.0, ncap, peak2,
            (unsigned long)EXL.off_tables, (unsigned long)(tb >> 10), g_xcode_off, g_xcode_len, (unsigned)sizeof CB_CODE, L->code_len, g_xi[cbi + CI_W].off, scr_off, scr_bytes >> 10, npsbc);
   if (mg) snprintf(g_combo_why, sizeof g_combo_why, "ok: %u MihawkGen passes%s, %u kernels, %u passes in all", (unsigned)nk, ngp ? (g_cb_guard == 3 ? " + Guard head band (6)" : g_cb_guard == 2 ? " + Guard character only (6)" : " + Guard (6)") : "", nlk, n);
@@ -394,9 +394,9 @@ static int cb_upload_code(pid_t pid, FILE *f) {
   uint8_t *c = malloc(g_xcode_len); if (!c) return 0;
   memcpy(c, g_xcode, g_xcode_len); uint32_t hi = (uint32_t)(g_va >> 32);
   for (uint32_t j = 0; j < g_xnhi; j++) { uint32_t *w = (uint32_t *)c + g_xhi[j]; *w = (*w & 0xffff0000u) | (hi & 0xffffu); }
-  int ok = upload(pid, g_va + g_xcode_off, c, g_xcode_len, f, "codigo do combo") == 0;
-  { static uint8_t z[0x10000]; if (ok) ok = upload(pid, lp_img_addr((int)g_cb_zb), z, sizeof z, f, "semente do carro") == 0;   /* histogram starts at zero */
-    for (uint32_t o = 0; ok && g_cb_hold >= 0 && o < 0xc0000; o += sizeof z) ok = upload(pid, lp_img_addr((int)g_cb_hold) + o, z, sizeof z, f, o ? 0 : "seguro da personagem (zeros)") == 0; }   /* (TEST80) */
+  int ok = upload(pid, g_va + g_xcode_off, c, g_xcode_len, f, "combo code") == 0;
+  { static uint8_t z[0x10000]; if (ok) ok = upload(pid, lp_img_addr((int)g_cb_zb), z, sizeof z, f, "car seed") == 0;   /* histogram starts at zero */
+    for (uint32_t o = 0; ok && g_cb_hold >= 0 && o < 0xc0000; o += sizeof z) ok = upload(pid, lp_img_addr((int)g_cb_hold) + o, z, sizeof z, f, o ? 0 : "character safe area (zeros)") == 0; }   /* (TEST80) */
   if (ok) { uint32_t a[4]; kernel_proc_copyout(pid, g_va + g_xcode_off, a, 16); ok = !memcmp(a, c, 16); }
   free(c); return ok;
 }
@@ -405,21 +405,21 @@ static int cb_upload_code(pid_t pid, FILE *f) {
 static int cb_capture(pid_t pid, FILE *f) {
   static uint32_t tok = 0x4c500000u; static int ncap = 0; int ei = -1;
   for (uint32_t i = 0; i < g_lp->nimages; i++) if (g_lp->images[i].w == 64 && g_lp->images[i].h == 1 && g_lp->images[i].fmt == 22) ei = (int)i;
-  if (ei < 0) { fprintf(f, "captura do combo: sem EXT\n"); return 0; }
+  if (ei < 0) { fprintf(f, "combo capture: no EXT\n"); return 0; }
   uint32_t done = 0; kernel_proc_copyout(pid, lp_img_addr(ei) + CB_EXT_CAPDONE * 4, &done, 4);
   tok++; if (tok == done) tok++;
   kernel_proc_copyin(pid, &tok, lp_img_addr(ei) + CB_EXT_CAPREQ * 4, 4);
   int i; for (i = 0; i < 300; i++) { usleep(5000); kernel_proc_copyout(pid, lp_img_addr(ei) + CB_EXT_CAPDONE * 4, &done, 4); if (done == tok) break; }
-  if (done != tok) { fprintf(f, "captura do combo: o meio nao rodou em 1,5 s (gerador parado?)\n"); return 0; }
+  if (done != tok) { fprintf(f, "combo capture: the middle did not run in 1.5 s (generator stopped?)\n"); return 0; }
   usleep(5000);
   ncap++; static uint8_t row[512 * 270 * 4], out[480 * 270 * 4]; char nm[64], lst[400]; int nl = 0; lst[0] = 0;
   for (int c = 0; c < CB_NCAP; c++) {
-    if (kernel_proc_copyout(pid, lp_img_addr(g_cb_capimg[c]), row, sizeof row)) { fprintf(f, "captura do combo: leitura %s falhou\n", CB_CAPN[c]); continue; }
+    if (kernel_proc_copyout(pid, lp_img_addr(g_cb_capimg[c]), row, sizeof row)) { fprintf(f, "combo capture: reading %s failed\n", CB_CAPN[c]); continue; }
     for (int y = 0; y < 270; y++) memcpy(out + y * 480 * 4, row + y * 512 * 4, 480 * 4);
     snprintf(nm, sizeof nm, "/data/lpz/cb%d_%s.rgba", ncap, CB_CAPN[c]);
     FILE *o = fopen(nm, "wb"); if (o) { fwrite(out, 1, sizeof out, o); fclose(o); }
     nl += snprintf(lst + nl, sizeof lst - (size_t)nl, " %s", nm + 10); if (nl >= (int)sizeof lst) nl = (int)sizeof lst - 1; }
-  fprintf(f, "captura do combo %d (%d ms ate o quadro): 480x270 rgba8:%s | v = V em 16 bits (v*32+32768: r+g*256 = x, b+a*256 = y, px de Q), z = bits do float, w no r; G onde w>0 = (h_gmont - (1-w)*l)/w\n", ncap, (i + 1) * 5, lst);
+  fprintf(f, "combo capture %d (%d ms to the frame): 480x270 rgba8:%s | v = V in 16 bits (v*32+32768: r+g*256 = x, b+a*256 = y, px of Q), z = bits of the float, w in r; G where w>0 = (h_gmont - (1-w)*l)/w\n", ncap, (i + 1) * 5, lst);
   return 1;
 }
 /* State for the menu (menu_big.h, included earlier): Lossless greyed out with a reason when the combo cannot run. */

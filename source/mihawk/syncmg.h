@@ -170,25 +170,25 @@ static int sy_build2(const struct lp_pipe *L, int lsl) {
   for (int i = 0; i < NP; i++) if (cls[i] == C_NET) {                                /* the network / Lossless core -> -4 */
     SMAP(q, i, 10); q.cap = 0; if (L->kernels[L->passes[i].k].npush < 6) q.push[5] = CB_LBAR;   /* light barrier between them, as in the approved combo */
     if (!lsl) { memcpy(g_cb_xp + 8 * n, L->xpush + 8 * i, 32); g_cb_xpo[n] = 1; }
-    g_sy_why[i] = lsl ? (L->passes[i].mode == 5 ? "nucleo (lista do meio, variante m5)" : "nucleo (lista do meio)") : "rede (lista do meio)"; SADD(q, i); }
+    g_sy_why[i] = lsl ? (L->passes[i].mode == 5 ? "core (middle list, variant m5)" : "core (middle list)") : "network (middle list)"; SADD(q, i); }
   g_sy_guard0 = (int)n; g_cb_gp0 = (int)n;
-  for (int i = 0; i < NP; i++) if (cls[i] == C_GUARD || cls[i] == C_GBLUR) { SMAP(q, i, 10); q.cap = 0; g_sy_why[i] = "Guard (lista do meio)"; SADD(q, i); }
-  for (int i = 0; i < NP; i++) if (cls[i] == C_CAP) { SMAP(q, i, 2); g_sy_why[i] = "captura (lista real, armada)"; SADD(q, i); }
-  for (int i = 0; i < NP; i++) if (cls[i] == C_RBLUR) { SMAP(q, i, 2); g_sy_why[i] = "desfoque do real (lista real)"; SADD(q, i); }
+  for (int i = 0; i < NP; i++) if (cls[i] == C_GUARD || cls[i] == C_GBLUR) { SMAP(q, i, 10); q.cap = 0; g_sy_why[i] = "Guard (middle list)"; SADD(q, i); }
+  for (int i = 0; i < NP; i++) if (cls[i] == C_CAP) { SMAP(q, i, 2); g_sy_why[i] = "capture (real list, armed)"; SADD(q, i); }
+  for (int i = 0; i < NP; i++) if (cls[i] == C_RBLUR) { SMAP(q, i, 2); g_sy_why[i] = "blur of the real frame (real list)"; SADD(q, i); }
   { struct lp_pass cq; memset(&cq, 0, sizeof cq); cq.k = (uint8_t)kbox; cq.mode = 2; cq.nbind = 2; cq.type[0] = 'I'; cq.type[1] = 'I';   /* (RC24b) the real frame, as shown, goes into its G before the */
     cq.ref[0] = -2; cq.ref[1] = -3; cq.push[4] = 3840; cq.push[5] = 2160; cq.gx = 480; cq.gy = 270;   /* counter/menu passes (XRS: vg_sync_rsv): what a gate skip leaves on screen. Before, nothing wrote G: it kept a frame from 2 pairs ago */
     g_sy_fb = (int)n; SADD(cq, -1); }
   for (uint32_t i = (uint32_t)it; i < X->npasses; i++) SADD(X->passes[i], -1);      /* XRS counter/menu on G, FG-off list */
-  for (int i = 0; i < NP; i++) if (cls[i] == C_SAVEDP) { SMAP(q, i, 2); g_sy_why[i] = "profundidade anterior (fim da lista real)"; SADD(q, i); }
+  for (int i = 0; i < NP; i++) if (cls[i] == C_SAVEDP) { SMAP(q, i, 2); g_sy_why[i] = "previous depth (end of the real list)"; SADD(q, i); }
   for (int i = 0; i < NP; i++) switch (cls[i]) {
-    case C_VAR: g_sy_why[i] = "variante m6/m7 da rotacao: trocada pelas copias (sempre m5)"; break;
-    case C_MENUX: g_sy_why[i] = "menu grande: o do XRS no G"; break;
-    case C_RESTORE: g_sy_why[i] = "sem funcao: o contador nunca vai para -1/-2 (so no G)"; break;
-    case C_SAVE: g_sy_why[i] = "sem funcao: so alimenta a restauracao"; break;
-    case C_OVG: g_sy_why[i] = "contador/menu do XRS no G (mesmo kernel)"; break;
-    case C_OVPREV: g_sy_why[i] = "pulado tambem no avulso (lp_ov_skip)"; break;
-    case C_OVCUR: g_sy_why[i] = "nao desenhado no real: o XRS mostra no G"; break;
-    case C_MENU: g_sy_why[i] = "lista FG desligado do XRS"; break; }
+    case C_VAR: g_sy_why[i] = "m6/m7 rotation variant: replaced by the copies (always m5)"; break;
+    case C_MENUX: g_sy_why[i] = "big menu: the one of XRS in G"; break;
+    case C_RESTORE: g_sy_why[i] = "no function: the counter never goes to -1/-2 (only in G)"; break;
+    case C_SAVE: g_sy_why[i] = "no function: only feeds the restoration"; break;
+    case C_OVG: g_sy_why[i] = "XRS counter/menu in G (same kernel)"; break;
+    case C_OVPREV: g_sy_why[i] = "also skipped when alone (lp_ov_skip)"; break;
+    case C_OVCUR: g_sy_why[i] = "not drawn in the real frame: XRS shows it in G"; break;
+    case C_MENU: g_sy_why[i] = "FG-off list of XRS"; break; }
   #undef SMAP
   #undef SADD
   for (uint32_t k = 0; k < L->nkernels; k++) if (kmap[k] >= 0) g_xk[kmap[k]] = L->kernels[k];
@@ -278,10 +278,10 @@ static int sy_build2(const struct lp_pipe *L, int lsl) {
   g_cb_zb = (uint32_t)g_xp[g_sy_guard0].ref[0];   /* cb_upload_code zeroes 64 KiB there: the Guard row buffer (vg_clear rewrites it every frame; MG image 33) */
   if ((int)g_cb_zb < (int)X->nimages || g_xi[g_cb_zb].size < 0x10000) return cb_fail("internal: Guard row buffer");
   g_cb_npl = (uint32_t)nnet; g_cb_nmid = 0; for (uint32_t i = 0; i < n; i++) if (g_xp[i].mode == 10) g_cb_nmid++; g_cb_nimg = L->nimages;
-  snprintf(g_combo_map, sizeof g_combo_map, "sync %s: tabelas %#lx (%lu KiB), codigo extra %#x (%u bytes), %u imagens guardadas, %u por tempo de vida, pico %#x/%#x/%#x", lsl ? "Lossless" : "MihawkGen",
+  snprintf(g_combo_map, sizeof g_combo_map, "sync %s: tables %#lx (%lu KiB), extra code %#x (%u bytes), %u images kept, %u by lifetime, peak %#x/%#x/%#x", lsl ? "Lossless" : "MihawkGen",
            (unsigned long)EXL.off_tables, (unsigned long)(tb >> 10), g_xcode_off, g_xcode_len, npers, nplace, peak[0], peak[1], peak[2]);
-  if (lsl) snprintf(g_combo_why, sizeof g_combo_why, "ok: Lossless sync: %d nucleo + %d copias de historico + 7 Guard no meio, %u passes (%u no meio), 0 passes de geracao do XRS", nnet, g_sy_ncopy, n, g_cb_nmid);
-  else snprintf(g_combo_why, sizeof g_combo_why, "ok: MihawkGen sync: 40 rede + 7 Guard no meio, %u passes (%u no meio), 0 passes de geracao do XRS", n, g_cb_nmid);
+  if (lsl) snprintf(g_combo_why, sizeof g_combo_why, "ok: Lossless sync: %d core + %d history copies + 7 Guard in the middle, %u passes (%u in the middle), 0 XRS generation passes", nnet, g_sy_ncopy, n, g_cb_nmid);
+  else snprintf(g_combo_why, sizeof g_combo_why, "ok: MihawkGen sync: 40 network + 7 Guard in the middle, %u passes (%u in the middle), 0 XRS generation passes", n, g_cb_nmid);
   g_combo_ok = 1; g_sy_hist = g_sy_keep; g_sy_stk = g_sy_stkv;
   return 1;
 }

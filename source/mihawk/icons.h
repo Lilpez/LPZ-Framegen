@@ -44,7 +44,7 @@ static int ic_build(void) {
   EXI = *g_ex_src; g_ic_ok = 0;
   /* (RC2) smaller output: EXI = EXB = the XRS pipe of that size; the icons, the bench capture and the Lite (their kernels and
    * staging areas were made for the 4K pipe) stay off there. The kernels "2" (leve2/blur2) do run (final.h fn_plain). */
-  if (g_ex_src != &EX) return ic_fail("so em 4K (saida menor: icones, bancada e Lite desligados)");
+  if (g_ex_src != &EX) return ic_fail("only in 4K (smaller output: icons, bench and Lite off)");
   if (EX.nkernels != EX_KW_N || EX.npasses + 1 > 256) return ic_fail("XRS pipe changed (kernels/passes)");
   int igm = -1;
   for (uint32_t i = 0; i < EX.npasses; i++) { const struct lp_pass *p = &EX.passes[i];
@@ -80,7 +80,7 @@ static int ic_build(void) {
   EXI.kernels = g_ick; EXI.nkernels = EX_KW_N + 3; EXI.passes = g_icp; EXI.npasses = n;
   /* EXI.code/code_len/hipatch stay EX's: the extra block goes up separately (xc_upload) */
   xc_fill();
-  g_ic_ok = 1; snprintf(g_ic_why, sizeof g_ic_why, "ok: gmont completo so com contador/menu + gmont leve (NOPV) sem eles; icones no passe %u depois deles (%u passes), codigo extra %u bytes em %#x (proprio, fora das listas)", (unsigned)igm + 2, n, (unsigned)XC_LEN, off);
+  g_ic_ok = 1; snprintf(g_ic_why, sizeof g_ic_why, "ok: full gmont only with counter/menu + light gmont (NOPV) without them; icons in pass %u after them (%u passes), extra code %u bytes at %#x (own, outside the lists)", (unsigned)igm + 2, n, (unsigned)XC_LEN, off);
   return 1;
 }
 /* (TEST81) EXB = EXI + the bench capture (xrs/combo/cb_bc.comp) as the last mid pass: the XRS kind uses EXB; the combo is built
@@ -111,7 +111,7 @@ static int bc_build(void) {
       q.ref[6] = g_ic_rext; for (int r = 0; r < 3; r++) q.ref[7 + r] = (int16_t)(g_bc_img0 + r);
       g_bcp[n++] = q; } }
   EXB.kernels = g_bck; EXB.nkernels = EX_KW_N + 4; EXB.images = g_bci; EXB.nimages = EXI.nimages + 3; EXB.passes = g_bcp; EXB.npasses = n;
-  g_bc_ok = 1; snprintf(g_bc_why, sizeof g_bc_why, "ok: ultimo passe do meio (%u passes), 3 areas livres de %u/%u/%u KiB", n,
+  g_bc_ok = 1; snprintf(g_bc_why, sizeof g_bc_why, "ok: last pass of the middle (%u passes), 3 free areas of %u/%u/%u KiB", n,
                         (BC_RG[0][1] - BC_RG[0][0]) >> 10, (BC_RG[1][1] - BC_RG[1][0]) >> 10, (BC_RG[2][1] - BC_RG[2][0]) >> 10);
   return 1;
 }
